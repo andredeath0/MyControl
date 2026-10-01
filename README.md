@@ -1,36 +1,58 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://github.com/vercel/next.js/tree/canary/packages/create-next-app).
+Dashboard Financeiro Pessoal
 
-## Getting Started
+ Sobre o Projeto
 
-First, run the development server:
+Este projeto nasceu da necessidade de resolver um problema pessoal: a dificuldade em gerir finanças, categorizar despesas e monitorizar recebimentos específicos (como aluguéis) de forma rápida e segura.
 
-```bash
+Em vez de depender de integrações complexas de Open Finance ou ceder dados a plataformas de terceiros, este dashboard processa extratos bancários (ficheiros .ofx) de forma 100% local e offline, garantindo total privacidade e velocidade.
+
+Funcionalidades
+
+Importação Offline: Leitura de ficheiros .ofx diretamente no navegador, sem envio de dados para servidores externos.
+
+Categorização Inteligente: Motor de regras customizado que classifica automaticamente as transações com base em palavras-chave (ex: separação entre "Salário" e "Aluguéis").
+
+Dashboard Interativo: Cartões de resumo financeiro atualizados em tempo real.
+
+Visualização de Gastos: Barras de progresso dinâmicas que mostram a distribuição percentual das despesas.
+
+Tecnologias Utilizadas
+
+Frontend: React.js / Next.js
+
+Estilização: Tailwind CSS
+
+Processamento de Dados: JavaScript (FileReader API & Expressões Regulares)
+
+Arquitetura e Fluxo de Dados
+
+O sistema foi desenhado para ser leve e reativo. Abaixo está o fluxo de processamento desde o upload do ficheiro até à renderização na interface:
+
+graph TD
+    A[Usuário] -->|Upload arquivo .ofx| B(Frontend: Dashboard)
+    B -->|FileReader API| C{Leitura Local na Memória}
+    C -->|Texto Bruto| D[Analisador OFX / Regex]
+    D -->|Extrai: Data, Valor, Descrição| E[Motor de Categorização]
+    E -->|Aplica Regras de Palavras-chave| F[(Estado da Aplicação - React State)]
+    F -->|Atualiza UI| G[Cartões de Saldo]
+    F -->|Atualiza UI| H[Tabela de Extrato]
+    F -->|Atualiza UI| I[Gráfico de Barras]
+
+
+ Como Executar o Projeto localmente
+
+Pré-requisitos: Node.js instalado.
+
+Clone o repositório ou abra a pasta do projeto no seu terminal.
+
+Instale as dependências:
+
+npm install
+
+
+Inicie o servidor de desenvolvimento:
+
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
-```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
 
-You can start editing the page by modifying `app/page.js`. The page auto-updates as you edit the file.
-
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
-
-## Learn More
-
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Acesse http://localhost:3000 no seu navegador.
