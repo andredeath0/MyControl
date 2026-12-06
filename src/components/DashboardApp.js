@@ -17,6 +17,7 @@ import {
   Target,
   Upload,
   UserPlus,
+  Users,
   Wallet,
   X,
 } from "lucide-react";
@@ -38,14 +39,19 @@ import {
   parseOFXFile,
 } from "@/lib/ofxParser";
 import {
+  createAndSwitchProfile,
+  createEmptyProfile,
   DEFAULT_SETTINGS,
+  deleteProfile,
   exportBackupJSON,
   getClientSnapshot,
-  getInitialState,
   getServerSnapshot,
   mergeImportedTransactions,
-  parseBackupJSON,
+  parseBackupPayload,
+  renameProfile,
   subscribeAppState,
+  switchProfile,
+  updateActiveProfile,
   updateAppState,
 } from "@/lib/storage";
 import CsvImportModal from "./CsvImportModal";
@@ -54,6 +60,7 @@ import ManagementCustomizer from "./ManagementCustomizer";
 import ManualTransactionModal from "./ManualTransactionModal";
 import OverviewTab from "./OverviewTab";
 import PlanningTab from "./PlanningTab";
+import ProfileManagerModal from "./ProfileManagerModal";
 import SettingsTab from "./SettingsTab";
 import TenantPickerModal from "./TenantPickerModal";
 import TransactionsTab from "./TransactionsTab";
@@ -76,11 +83,14 @@ function createManualTxId() {
 }
 
 export default function DashboardApp() {
-  const state = useSyncExternalStore(
+  const rootState = useSyncExternalStore(
     subscribeAppState,
     getClientSnapshot,
     getServerSnapshot
   );
+  const profiles = rootState.profiles;
+  const state =
+    profiles.find((p) => p.id === rootState.activeProfileId) || profiles[0];
 
   const settings = state.settings || DEFAULT_SETTINGS;
   const rentalsEnabled = Boolean(settings.modules?.rentals);
@@ -113,6 +123,7 @@ export default function DashboardApp() {
   });
   const [csvQueue, setCsvQueue] = useState([]);
   const [isImportHelpOpen, setIsImportHelpOpen] = useState(false);
+  const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [toast, setToast] = useState(null);
 
@@ -139,8 +150,11 @@ export default function DashboardApp() {
   const toastTimerRef = useRef(null);
 
   useEffect(() => {
-    document.documentElement.classList.toggle("dark", state.theme === "dark");
-  }, [state.theme]);
+    document.documentElement.classList.toggle(
+      "dark",
+      rootState.theme === "dark"
+    );
+  }, [rootState.theme]);
 
   const showToast = (message, type = "success") => {
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
@@ -215,13 +229,49 @@ export default function DashboardApp() {
   const candidatePayers = useMemo(
     () =>
       rentalsEnabled
-        ? extractCandidatePayers(allClassifiedTxs, state.tenants)
+        ? extractCandidatePayers(accountScopedTxs, state.tenants)
         : [],
-    [rentalsEnabled, allClassifiedTxs, state.tenants]
+    [rentalsEnabled, accountScopedTxs, state.tenants]
   );
 
+  const resetTransientFilters = () => {
+    setSelectedMonthOverride(null);
+    setSelectedAccount("ALL");
+    setSelectedTenantIds([]);
+    setExtratoCategory("ALL");
+    setIsPickerOpen(false);
+    setCsvQueue([]);
+  };
+
+  const handleSwitchProfile = (profileId) => {
+    const target = profiles.find((p) => p.id === profileId);
+    switchProfile(profileId);
+    resetTransientFilters();
+    if (target) {
+      showToast(`Perfil ativo: ${target.name}`, "info");
+    }
+  };
+
+  const handleCreateProfile = (name, options) => {
+    const created = createAndSwitchProfile(name, options);
+    resetTransientFilters();
+    setActiveTab("overview");
+    showToast(`Perfil "${created.name}" criado e selecionado!`);
+  };
+
+  const handleRenameProfile = (profileId, newName) => {
+    renameProfile(profileId, newName);
+    showToast(`Perfil renomeado para "${newName}".`);
+  };
+
+  const handleDeleteProfile = (profileId) => {
+    deleteProfile(profileId);
+    resetTransientFilters();
+    showToast("Perfil removido.", "info");
+  };
+
   const handleUpdateSettings = (patch) => {
-    updateAppState((prev) => {
+    updateActiveProfile((prev) => {
       const currentSettings = prev.settings || DEFAULT_SETTINGS;
       const nextModules = patch.modules
         ? { ...(currentSettings.modules || {}), ...patch.modules }
@@ -248,7 +298,7 @@ export default function DashboardApp() {
 
   const handleToggleRentalsModule = (enabled, { silent = false } = {}) => {
     const nextEnabled = Boolean(enabled);
-    updateAppState((prev) => {
+    updateActiveProfile((prev) => {
       const currentSettings = prev.settings || DEFAULT_SETTINGS;
       return {
         ...prev,
@@ -336,7 +386,7 @@ export default function DashboardApp() {
       }
 
       if (incomingPool.length > 0) {
-        updateAppState((prev) => {
+        updateActiveProfile((prev) => {
           const { merged, addedCount, duplicateCount } =
             mergeImportedTransactions(prev.transactions, incomingPool);
           totalAdded = addedCount;
@@ -408,7 +458,7 @@ export default function DashboardApp() {
     let totalAdded = 0;
     let totalDuplicates = 0;
 
-    updateAppState((prev) => {
+    updateActiveProfile((prev) => {
       const { merged, addedCount, duplicateCount } = mergeImportedTransactions(
         prev.transactions,
         tagged
@@ -473,7 +523,7 @@ export default function DashboardApp() {
 
   const handleSaveManualTransaction = (txObj) => {
     let isUpdate = false;
-    updateAppState((prev) => {
+    updateActiveProfile((prev) => {
       isUpdate = prev.transactions.some((t) => t.id === txObj.id);
       const nextTxs = isUpdate
         ? prev.transactions.map((t) => (t.id === txObj.id ? txObj : t))
@@ -502,7 +552,7 @@ export default function DashboardApp() {
   };
 
   const handleDeleteManualTransaction = (txId) => {
-    updateAppState((prev) => ({
+    updateActiveProfile((prev) => ({
       ...prev,
       transactions: prev.transactions.filter((tx) => tx.id !== txId),
     }));
@@ -510,7 +560,7 @@ export default function DashboardApp() {
   };
 
   const handleSetBudget = (categoryName, amount) => {
-    updateAppState((prev) => {
+    updateActiveProfile((prev) => {
       const nextBudgets = { ...(prev.budgets || {}) };
       if (Number(amount) > 0) {
         nextBudgets[categoryName] = Math.round(Number(amount) * 100) / 100;
@@ -531,7 +581,7 @@ export default function DashboardApp() {
   };
 
   const handleSaveRecurringBill = (billObj) => {
-    updateAppState((prev) => {
+    updateActiveProfile((prev) => {
       const list = prev.recurringBills || [];
       const exists = list.some((b) => b.id === billObj.id);
       return {
@@ -545,7 +595,7 @@ export default function DashboardApp() {
   };
 
   const handleDeleteRecurringBill = (billId) => {
-    updateAppState((prev) => ({
+    updateActiveProfile((prev) => ({
       ...prev,
       recurringBills: (prev.recurringBills || []).filter((b) => b.id !== billId),
     }));
@@ -553,7 +603,7 @@ export default function DashboardApp() {
   };
 
   const handleToggleBillPaid = (billId, monthKey, paid) => {
-    updateAppState((prev) => ({
+    updateActiveProfile((prev) => ({
       ...prev,
       recurringBills: (prev.recurringBills || []).map((b) => {
         if (b.id !== billId) return b;
@@ -606,7 +656,7 @@ export default function DashboardApp() {
       manualTenantId: null,
     };
 
-    updateAppState((prev) => ({
+    updateActiveProfile((prev) => ({
       ...prev,
       transactions: [newTx, ...prev.transactions].sort((a, b) =>
         (b.date || "").localeCompare(a.date || "")
@@ -645,7 +695,7 @@ export default function DashboardApp() {
   const handleAddTenantsFromPicker = (newTenants) => {
     let addedCount = 0;
 
-    updateAppState((prev) => {
+    updateActiveProfile((prev) => {
       const updated = [...prev.tenants];
       const byCanonical = new Map();
 
@@ -704,7 +754,7 @@ export default function DashboardApp() {
     let mergedCount = 0;
     const idRedirect = new Map();
 
-    updateAppState((prev) => {
+    updateActiveProfile((prev) => {
       const grouped = new Map();
 
       for (const t of prev.tenants) {
@@ -779,7 +829,7 @@ export default function DashboardApp() {
   };
 
   const handleSaveTenant = (tenantObj) => {
-    updateAppState((prev) => {
+    updateActiveProfile((prev) => {
       const exists = prev.tenants.some((t) => t.id === tenantObj.id);
       return {
         ...prev,
@@ -792,7 +842,7 @@ export default function DashboardApp() {
   };
 
   const handleDeleteTenant = (tenantId) => {
-    updateAppState((prev) => ({
+    updateActiveProfile((prev) => ({
       ...prev,
       tenants: prev.tenants.filter((t) => t.id !== tenantId),
     }));
@@ -801,7 +851,7 @@ export default function DashboardApp() {
   };
 
   const handleUpdateTransaction = (txId, patch) => {
-    updateAppState((prev) => ({
+    updateActiveProfile((prev) => ({
       ...prev,
       transactions: prev.transactions.map((tx) =>
         tx.id === txId ? { ...tx, ...patch } : tx
@@ -811,7 +861,7 @@ export default function DashboardApp() {
 
   const handleSaveRuleKeyword = (categoryName, keyword) => {
     if (!keyword || keyword.length < 2) return;
-    updateAppState((prev) => ({
+    updateActiveProfile((prev) => ({
       ...prev,
       rules: prev.rules.map((rule) =>
         rule.name === categoryName
@@ -827,7 +877,7 @@ export default function DashboardApp() {
 
   const handleLoadDemo = () => {
     const demo = createDemoData({ includeRentals: rentalsEnabled });
-    updateAppState((prev) => ({
+    updateActiveProfile((prev) => ({
       ...prev,
       tenants: demo.tenants,
       transactions: demo.transactions,
@@ -852,15 +902,22 @@ export default function DashboardApp() {
 
   const handleRestoreBackupText = (text) => {
     try {
-      const restored = parseBackupJSON(text);
-      updateAppState((prev) => ({
-        ...restored,
-        theme: restored.theme || prev.theme,
-      }));
-      setSelectedMonthOverride(null);
-      setSelectedAccount("ALL");
-      setSelectedTenantIds([]);
-      showToast("Backup restaurado com sucesso!");
+      const payload = parseBackupPayload(text);
+      if (payload.kind === "multi") {
+        updateAppState((prev) => ({
+          ...payload.state,
+          theme: payload.state.theme || prev.theme,
+        }));
+        showToast("Backup completo de perfis restaurado!");
+      } else {
+        updateActiveProfile((prev) => ({
+          ...payload.profile,
+          id: prev.id,
+          name: prev.name,
+        }));
+        showToast(`Backup restaurado no perfil "${state.name}"!`);
+      }
+      resetTransientFilters();
     } catch {
       showToast("Arquivo JSON inválido para restauração.", "error");
     }
@@ -886,7 +943,7 @@ export default function DashboardApp() {
         if (e.currentTarget === e.target) setIsDragging(false);
       }}
       onDrop={handleDrop}
-      className="min-h-screen bg-slate-50 text-slate-900 dark:bg-[#090d16] dark:text-slate-100"
+      className="min-h-screen overflow-x-clip bg-slate-50 text-slate-900 dark:bg-[#090d16] dark:text-slate-100"
     >
       {/* Overlay de Drag & Drop */}
       {isDragging && (
@@ -926,7 +983,7 @@ export default function DashboardApp() {
         </div>
       )}
 
-      <div className="mx-auto flex max-w-[1440px] flex-col lg:flex-row">
+      <div className="mx-auto flex w-full max-w-[1440px] flex-col lg:flex-row">
         {/* Sidebar Desktop */}
         <aside className="hidden lg:sticky lg:top-0 lg:flex lg:h-screen lg:w-64 lg:shrink-0 lg:flex-col lg:justify-between lg:border-r lg:border-slate-200 lg:bg-white lg:p-5 dark:lg:border-slate-800/80 dark:lg:bg-slate-900/90">
           <div>
@@ -953,7 +1010,47 @@ export default function DashboardApp() {
               </div>
             </div>
 
-            <nav className="mt-7 space-y-1.5">
+            {/* Seletor de Perfil */}
+            <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50/70 p-2 dark:border-slate-800 dark:bg-slate-950/40">
+              <div className="mb-1 flex items-center justify-between px-1">
+                <span className="flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                  <Users className="h-3 w-3" />
+                  Perfil ativo
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setIsProfileModalOpen(true)}
+                  className="text-[11px] font-semibold text-blue-600 hover:underline dark:text-blue-400"
+                >
+                  Gerenciar
+                </button>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <select
+                  value={state.id}
+                  onChange={(e) => handleSwitchProfile(e.target.value)}
+                  aria-label="Selecionar perfil"
+                  className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800 outline-none focus:border-blue-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                >
+                  {profiles.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={() => setIsProfileModalOpen(true)}
+                  title="Novo perfil ou gerenciar perfis"
+                  aria-label="Novo perfil ou gerenciar perfis"
+                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+
+            <nav className="mt-5 space-y-1.5">
               {navItems.map((item) => {
                 const Icon = item.icon;
                 const active = effectiveActiveTab === item.id;
@@ -1001,8 +1098,8 @@ export default function DashboardApp() {
               onClick={handleToggleTheme}
               className="flex w-full items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs font-medium text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
             >
-              <span>{state.theme === "dark" ? "Modo Escuro" : "Modo Claro"}</span>
-              {state.theme === "dark" ? (
+              <span>{rootState.theme === "dark" ? "Modo Escuro" : "Modo Claro"}</span>
+              {rootState.theme === "dark" ? (
                 <Moon className="h-4 w-4 text-blue-400" />
               ) : (
                 <Sun className="h-4 w-4 text-amber-500" />
@@ -1012,18 +1109,39 @@ export default function DashboardApp() {
         </aside>
 
         {/* Área Principal */}
-        <div className="flex-1">
+        <div className="min-w-0 flex-1">
           {/* Header Superior */}
           <header className="sticky top-0 z-20 border-b border-slate-200 bg-white/85 px-4 py-3 backdrop-blur-md dark:border-slate-800/80 dark:bg-slate-900/85 sm:px-6">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              {/* Marca mobile */}
-              <div className="flex items-center gap-2.5 lg:hidden">
+              {/* Marca + Perfil mobile */}
+              <div className="flex items-center gap-2 lg:hidden">
                 <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-blue-600 to-indigo-600 text-white">
                   <Wallet className="h-4 w-4" />
                 </div>
                 <span className="text-sm font-bold text-slate-900 dark:text-slate-100">
                   MyControl
                 </span>
+                <select
+                  value={state.id}
+                  onChange={(e) => handleSwitchProfile(e.target.value)}
+                  aria-label="Selecionar perfil"
+                  className="max-w-[130px] rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-xs font-semibold text-slate-800 outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                >
+                  {profiles.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={() => setIsProfileModalOpen(true)}
+                  title="Gerenciar perfis"
+                  aria-label="Gerenciar perfis"
+                  className="rounded-lg border border-slate-200 bg-white p-1 text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                </button>
               </div>
 
               {/* Seletores globais de Mês e Banco */}
@@ -1111,7 +1229,7 @@ export default function DashboardApp() {
                   aria-label="Alternar tema claro e escuro"
                   className="rounded-xl border border-slate-200 bg-white p-1.5 text-slate-600 transition hover:bg-slate-100 lg:hidden dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
                 >
-                  {state.theme === "dark" ? (
+                  {rootState.theme === "dark" ? (
                     <Sun className="h-4 w-4 text-amber-400" />
                   ) : (
                     <Moon className="h-4 w-4" />
@@ -1145,7 +1263,7 @@ export default function DashboardApp() {
           </header>
 
           {/* Conteúdo principal */}
-          <main className="p-4 sm:p-6">
+          <main className="min-w-0 p-4 sm:p-6">
             {!hasTransactions &&
             effectiveActiveTab !== "settings" &&
             effectiveActiveTab !== "planning" ? (
@@ -1422,20 +1540,23 @@ export default function DashboardApp() {
                     rules={state.rules}
                     imports={state.imports}
                     settings={settings}
+                    profileName={state.name}
+                    profilesCount={profiles.length}
+                    onOpenProfileManager={() => setIsProfileModalOpen(true)}
                     onOpenImportHelp={() => setIsImportHelpOpen(true)}
                     onToggleRentalsModule={(enabled) =>
                       handleToggleRentalsModule(enabled)
                     }
                     onUpdateSettings={handleUpdateSettings}
                     onAddRule={(rule) => {
-                      updateAppState((prev) => ({
+                      updateActiveProfile((prev) => ({
                         ...prev,
                         rules: [rule, ...prev.rules],
                       }));
                       showToast(`Categoria "${rule.name}" criada.`);
                     }}
                     onUpdateRule={(ruleId, patch) => {
-                      updateAppState((prev) => ({
+                      updateActiveProfile((prev) => ({
                         ...prev,
                         rules: prev.rules.map((r) =>
                           r.id === ruleId ? { ...r, ...patch } : r
@@ -1443,52 +1564,52 @@ export default function DashboardApp() {
                       }));
                     }}
                     onDeleteRule={(ruleId) => {
-                      updateAppState((prev) => ({
+                      updateActiveProfile((prev) => ({
                         ...prev,
                         rules: prev.rules.filter((r) => r.id !== ruleId),
                       }));
                       showToast("Regra removida.", "info");
                     }}
                     onResetDefaultRules={() => {
-                      updateAppState((prev) => ({
+                      updateActiveProfile((prev) => ({
                         ...prev,
                         rules: DEFAULT_RULES,
                       }));
                       showToast("Regras padrão restauradas.");
                     }}
                     onDeleteImportBatch={(batchId) => {
-                      updateAppState((prev) => ({
+                      updateActiveProfile((prev) => ({
                         ...prev,
                         transactions: prev.transactions.filter(
                           (tx) => tx.importBatchId !== batchId
                         ),
                         imports: prev.imports.filter((imp) => imp.id !== batchId),
                       }));
-                      showToast("Lote OFX removido.", "info");
+                      showToast("Lote importado removido.", "info");
                     }}
                     onExportBackup={() => {
-                      exportBackupJSON(state);
+                      exportBackupJSON(rootState);
                       showToast("Backup JSON exportado!");
                     }}
                     onImportBackup={handleRestoreBackupText}
                     onLoadDemoData={handleLoadDemo}
                     onClearAllData={() => {
-                      updateAppState((prev) => {
-                        const prevSettings = prev.settings || DEFAULT_SETTINGS;
+                      updateActiveProfile((prev) => {
+                        const empty = createEmptyProfile(prev.name, {
+                          id: prev.id,
+                          rentalsEnabled: Boolean(prev.settings?.modules?.rentals),
+                          trackingConfig: prev.settings,
+                        });
                         return {
-                          ...getInitialState(),
-                          theme: prev.theme,
+                          ...empty,
                           settings: {
-                            ...prevSettings,
+                            ...empty.settings,
                             onboardingCompleted: false,
                           },
                         };
                       });
-                      setSelectedMonthOverride(null);
-                      setSelectedAccount("ALL");
-                      setSelectedTenantIds([]);
-                      setExtratoCategory("ALL");
-                      showToast("Todos os dados locais foram apagados.", "info");
+                      resetTransientFilters();
+                      showToast(`Dados do perfil "${state.name}" apagados.`, "info");
                     }}
                   />
                 )}
@@ -1497,6 +1618,18 @@ export default function DashboardApp() {
           </main>
         </div>
       </div>
+
+      {isProfileModalOpen && (
+        <ProfileManagerModal
+          profiles={profiles}
+          activeProfileId={state.id}
+          onClose={() => setIsProfileModalOpen(false)}
+          onCreateProfile={handleCreateProfile}
+          onSwitchProfile={handleSwitchProfile}
+          onRenameProfile={handleRenameProfile}
+          onDeleteProfile={handleDeleteProfile}
+        />
+      )}
 
       {rentalsEnabled && (
         <TenantPickerModal

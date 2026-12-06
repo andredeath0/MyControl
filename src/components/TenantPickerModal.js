@@ -88,7 +88,7 @@ export default function TenantPickerModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs">
-      <div className="flex max-h-[88vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900">
+      <div className="flex max-h-[88vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900">
         {/* Cabeçalho */}
         <div className="flex items-start justify-between gap-4 border-b border-slate-200 px-6 py-4 dark:border-slate-800">
           <div className="flex items-center gap-3">
@@ -122,7 +122,7 @@ export default function TenantPickerModal({
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Buscar nome do pagador ou descrição no OFX..."
+              placeholder="Buscar nome do pagador ou descrição no extrato..."
               className="w-full rounded-xl border border-slate-200 bg-white py-2 pl-9 pr-9 text-sm text-slate-900 placeholder-slate-400 outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:placeholder-slate-500"
             />
             {searchQuery && (
@@ -169,14 +169,14 @@ export default function TenantPickerModal({
         </div>
 
         {/* Lista de pagadores encontrados */}
-        <div className="flex-1 space-y-2 overflow-y-auto p-4 sm:px-6">
+        <div className="flex-1 space-y-2 overflow-y-auto overflow-x-hidden p-4 sm:px-6">
           {filteredCandidates.length === 0 ? (
             <div className="rounded-xl border border-dashed border-slate-200 py-12 text-center dark:border-slate-800">
               <p className="text-sm font-medium text-slate-600 dark:text-slate-300">
                 Nenhum pagador disponível para este filtro.
               </p>
               <p className="mt-1 text-xs text-slate-400 dark:text-slate-500">
-                Importe um arquivo OFX com entradas ou ative &ldquo;Mostrar já cadastrados&rdquo;.
+                Importe um arquivo OFX/CSV com entradas ou ative &ldquo;Mostrar já cadastrados&rdquo;.
               </p>
             </div>
           ) : (
@@ -190,13 +190,13 @@ export default function TenantPickerModal({
               return (
                 <div
                   key={item.key}
-                  className={`flex flex-col gap-3 rounded-xl border p-3.5 transition sm:flex-row sm:items-center sm:justify-between ${
+                  className={`flex min-w-0 flex-col gap-3 rounded-xl border p-3.5 transition sm:flex-row sm:items-center sm:justify-between ${
                     checked
                       ? "border-blue-500 bg-blue-50/70 dark:border-blue-500/70 dark:bg-blue-950/30"
                       : "border-slate-200 bg-white hover:border-slate-300 dark:border-slate-800 dark:bg-slate-900/60 dark:hover:border-slate-700"
                   }`}
                 >
-                  <div className="flex flex-1 items-start gap-3">
+                  <div className="flex min-w-0 flex-1 items-start gap-3">
                     <button
                       type="button"
                       role="checkbox"
@@ -222,7 +222,7 @@ export default function TenantPickerModal({
                       className="min-w-0 flex-1 text-left disabled:cursor-default"
                     >
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-medium text-slate-900 dark:text-slate-100">
+                        <span className="break-words font-medium text-slate-900 dark:text-slate-100">
                           {item.label}
                         </span>
                         {item.alreadyTenant && (
@@ -237,13 +237,16 @@ export default function TenantPickerModal({
                             : ""}
                         </span>
                       </div>
-                      <p className="mt-0.5 truncate font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                      <p
+                        title={item.sampleDescription}
+                        className="mt-0.5 truncate font-mono text-[11px] text-slate-500 dark:text-slate-400"
+                      >
                         {item.sampleDescription}
                       </p>
                     </button>
                   </div>
 
-                  <div className="flex items-center justify-between gap-3 pl-8 sm:justify-end sm:pl-0">
+                  <div className="flex shrink-0 items-center justify-between gap-3 pl-8 sm:justify-end sm:pl-0">
                     <div className="text-right">
                       <span className="block text-[11px] text-slate-400 dark:text-slate-500">
                         Valor esperado (R$)
@@ -264,7 +267,7 @@ export default function TenantPickerModal({
                         className="mt-0.5 w-28 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-right text-xs font-semibold text-slate-800 outline-none focus:border-blue-500 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
                       />
                     </div>
-                    <div className="hidden text-right sm:block">
+                    <div className="hidden min-w-[88px] whitespace-nowrap text-right sm:block">
                       <span className="block text-[11px] text-slate-400 dark:text-slate-500">
                         Total detectado
                       </span>

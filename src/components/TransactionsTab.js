@@ -7,7 +7,9 @@ import {
   Download,
   Pencil,
   Plus,
+  RotateCcw,
   Search,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
   Users,
@@ -18,6 +20,42 @@ import { DEFAULT_TRACKING_CONFIG } from "@/lib/defaults";
 import { extractCounterpartyName } from "@/lib/ofxParser";
 import { exportTransactionsCSV } from "@/lib/storage";
 import { getCategoryStyle } from "./uiHelpers";
+
+const QUICK_FILTERS = [
+  { key: "PIX", label: "Só Pix / Transf." },
+  { key: "DEBT", label: "Só Dívidas" },
+  { key: "HIGH_VALUE", label: "Acima de R$ 200" },
+  { key: "UNCATEGORIZED", label: "Sem categoria" },
+  { key: "MANUAL", label: "Manuais" },
+];
+
+function matchesQuickFilter(tx, filterKey) {
+  switch (filterKey) {
+    case "PIX":
+      return (
+        tx.categoria === "Transferências / Pix" ||
+        /\b(PIX|TRANSFERENCIA|TED|DOC)\b/.test(normalizeText(tx.descricao))
+      );
+    case "DEBT":
+      return Boolean(tx.isDebt);
+    case "HIGH_VALUE":
+      return Math.abs(tx.valor) >= 200;
+    case "UNCATEGORIZED":
+      return tx.categoria === "Outros" || tx.categoria === "Outras Entradas";
+    case "MANUAL":
+      return tx.source === "manual";
+    default:
+      return true;
+  }
+}
+
+function parseOptionalAmount(raw) {
+  if (typeof raw !== "string" && typeof raw !== "number") return null;
+  const cleaned = String(raw).trim().replace(",", ".");
+  if (!cleaned) return null;
+  const num = Number(cleaned);
+  return Number.isFinite(num) && num >= 0 ? num : null;
+}
 
 const SOURCE_BADGES = {
   manual: {
@@ -56,6 +94,12 @@ export default function TransactionsTab({
   const [searchQuery, setSearchQuery] = useState("");
   const [typeFilter, setTypeFilter] = useState("ALL"); // ALL | INCOME | EXPENSE
   const [sourceFilter, setSourceFilter] = useState("ALL"); // ALL | ofx | csv | manual
+  const [quickFilter, setQuickFilter] = useState("ALL");
+  const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
+  const [dateFrom, setDateFrom] = useState("");
+  const [dateTo, setDateTo] = useState("");
+  const [minAmount, setMinAmount] = useState("");
+  const [maxAmount, setMaxAmount] = useState("");
   const [sortBy, setSortBy] = useState("DATE_DESC");
   const [tenantMenuOpen, setTenantMenuOpen] = useState(false);
   const [tenantSearch, setTenantSearch] = useState("");
@@ -98,8 +142,25 @@ export default function TransactionsTab({
     });
   }, [tenants, tenantSearch]);
 
+  const quickFilterCounts = useMemo(() => {
+    const counts = {};
+    for (const item of QUICK_FILTERS) {
+      counts[item.key] = 0;
+    }
+    for (const tx of transactions || []) {
+      for (const item of QUICK_FILTERS) {
+        if (matchesQuickFilter(tx, item.key)) {
+          counts[item.key] += 1;
+        }
+      }
+    }
+    return counts;
+  }, [transactions]);
+
   const filteredTransactions = useMemo(() => {
     const q = normalizeText(searchQuery);
+    const minVal = parseOptionalAmount(minAmount);
+    const maxVal = parseOptionalAmount(maxAmount);
 
     const list = (transactions || []).filter((tx) => {
       if (typeFilter === "INCOME" && !(tx.valor > 0)) return false;
@@ -111,6 +172,17 @@ export default function TransactionsTab({
       if (selectedCategory !== "ALL" && tx.categoria !== selectedCategory) {
         return false;
       }
+
+      if (quickFilter !== "ALL" && !matchesQuickFilter(tx, quickFilter)) {
+        return false;
+      }
+
+      if (dateFrom && (!tx.date || tx.date < dateFrom)) return false;
+      if (dateTo && (!tx.date || tx.date > dateTo)) return false;
+
+      const absValor = Math.abs(tx.valor);
+      if (minVal !== null && absValor < minVal) return false;
+      if (maxVal !== null && absValor > maxVal) return false;
 
       if (rentalsEnabled && selectedTenantIds.length > 0) {
         if (!tx.tenantId || !selectedTenantSet.has(tx.tenantId)) {
@@ -142,12 +214,45 @@ export default function TransactionsTab({
     typeFilter,
     sourceFilter,
     selectedCategory,
+    quickFilter,
+    dateFrom,
+    dateTo,
+    minAmount,
+    maxAmount,
     rentalsEnabled,
     selectedTenantIds,
     selectedTenantSet,
     searchQuery,
     sortBy,
   ]);
+
+  const advancedFilterCount = [dateFrom, dateTo, minAmount, maxAmount].filter(
+    (v) => String(v).trim() !== ""
+  ).length;
+
+  const hasActiveFilters =
+    Boolean(searchQuery.trim()) ||
+    typeFilter !== "ALL" ||
+    sourceFilter !== "ALL" ||
+    selectedCategory !== "ALL" ||
+    quickFilter !== "ALL" ||
+    advancedFilterCount > 0 ||
+    (rentalsEnabled && selectedTenantIds.length > 0);
+
+  const clearAllFilters = () => {
+    setSearchQuery("");
+    setTypeFilter("ALL");
+    setSourceFilter("ALL");
+    setQuickFilter("ALL");
+    setDateFrom("");
+    setDateTo("");
+    setMinAmount("");
+    setMaxAmount("");
+    onChangeSelectedCategory("ALL");
+    if (rentalsEnabled && selectedTenantIds.length > 0) {
+      onChangeSelectedTenantIds([]);
+    }
+  };
 
   const hasManualInView = useMemo(
     () => filteredTransactions.some((tx) => tx.source === "manual"),
@@ -378,7 +483,41 @@ export default function TransactionsTab({
           </div>
         </div>
 
-        {/* Linha secundária: Tipo, chips de inquilinos selecionados e CSV */}
+        {/* Chips de Filtro Rápido */}
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-400 dark:text-slate-500">
+            Rápidos:
+          </span>
+          {QUICK_FILTERS.map((item) => {
+            const active = quickFilter === item.key;
+            const count = quickFilterCounts[item.key] || 0;
+            return (
+              <button
+                key={item.key}
+                type="button"
+                onClick={() => setQuickFilter(active ? "ALL" : item.key)}
+                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition ${
+                  active
+                    ? "border-blue-600 bg-blue-600 text-white shadow-xs dark:border-blue-500 dark:bg-blue-600"
+                    : "border-slate-200 bg-slate-50 text-slate-600 hover:border-slate-300 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-300 dark:hover:bg-slate-800"
+                }`}
+              >
+                <span>{item.label}</span>
+                <span
+                  className={`rounded-full px-1.5 text-[10px] font-semibold ${
+                    active
+                      ? "bg-white/20 text-white"
+                      : "bg-slate-200/80 text-slate-600 dark:bg-slate-700 dark:text-slate-300"
+                  }`}
+                >
+                  {count}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Linha secundária: Tipo, origem, mais filtros, chips e CSV */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3 dark:border-slate-800">
           <div className="flex flex-wrap items-center gap-2">
             {[
@@ -411,6 +550,35 @@ export default function TransactionsTab({
               <option value="csv">CSV</option>
               <option value="manual">Manual</option>
             </select>
+
+            <button
+              type="button"
+              onClick={() => setShowAdvancedFilters((o) => !o)}
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
+                showAdvancedFilters || advancedFilterCount > 0
+                  ? "border-blue-500 bg-blue-50 text-blue-700 dark:border-blue-600 dark:bg-blue-950/60 dark:text-blue-300"
+                  : "border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
+              }`}
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+              Mais filtros
+              {advancedFilterCount > 0 && (
+                <span className="rounded-full bg-blue-600 px-1.5 text-[10px] font-bold text-white">
+                  {advancedFilterCount}
+                </span>
+              )}
+            </button>
+
+            {hasActiveFilters && (
+              <button
+                type="button"
+                onClick={clearAllFilters}
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-600 transition hover:border-rose-300 hover:bg-rose-50 hover:text-rose-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:border-rose-800 dark:hover:bg-rose-950/40 dark:hover:text-rose-300"
+              >
+                <RotateCcw className="h-3 w-3" />
+                Limpar filtros
+              </button>
+            )}
 
             {rentalsEnabled &&
               selectedTenantIds.map((id) => {
@@ -462,6 +630,65 @@ export default function TransactionsTab({
             </button>
           </div>
         </div>
+
+        {/* Painel recolhível de Filtros Avançados (Data e Faixa de Valor) */}
+        {showAdvancedFilters && (
+          <div className="grid grid-cols-1 gap-3 border-t border-slate-100 pt-3 sm:grid-cols-2 lg:grid-cols-4 dark:border-slate-800">
+            <label className="block">
+              <span className="mb-1 block text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                Data inicial
+              </span>
+              <input
+                type="date"
+                value={dateFrom}
+                onChange={(e) => setDateFrom(e.target.value)}
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs text-slate-800 outline-none focus:border-blue-500 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+              />
+            </label>
+
+            <label className="block">
+              <span className="mb-1 block text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                Data final
+              </span>
+              <input
+                type="date"
+                value={dateTo}
+                onChange={(e) => setDateTo(e.target.value)}
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs text-slate-800 outline-none focus:border-blue-500 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+              />
+            </label>
+
+            <label className="block">
+              <span className="mb-1 block text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                Valor mínimo (R$)
+              </span>
+              <input
+                type="number"
+                min="0"
+                step="0.01"
+                value={minAmount}
+                onChange={(e) => setMinAmount(e.target.value)}
+                placeholder="Ex: 50"
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs text-slate-800 placeholder-slate-400 outline-none focus:border-blue-500 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+              />
+            </label>
+
+            <label className="block">
+              <span className="mb-1 block text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                Valor máximo (R$)
+              </span>
+              <input
+                type="number"
+                min="0"
+                step="0.01"
+                value={maxAmount}
+                onChange={(e) => setMaxAmount(e.target.value)}
+                placeholder="Ex: 500"
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs text-slate-800 placeholder-slate-400 outline-none focus:border-blue-500 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+              />
+            </label>
+          </div>
+        )}
       </div>
 
       {/* Faixa de Totais Filtrados */}
@@ -487,7 +714,17 @@ export default function TransactionsTab({
       <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs dark:border-slate-800 dark:bg-slate-900">
         {filteredTransactions.length === 0 ? (
           <div className="py-12 text-center text-sm text-slate-500 dark:text-slate-400">
-            Nenhum lançamento corresponde aos filtros aplicados.
+            <p>Nenhum lançamento corresponde aos filtros aplicados.</p>
+            {hasActiveFilters && (
+              <button
+                type="button"
+                onClick={clearAllFilters}
+                className="mt-3 inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                Limpar filtros
+              </button>
+            )}
           </div>
         ) : (
           <div className="max-h-[620px] overflow-auto">

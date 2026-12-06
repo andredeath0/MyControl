@@ -6,11 +6,14 @@ import {
   ArrowDownRight,
   ArrowRight,
   ArrowUpRight,
+  BarChart3,
   Building2,
   CalendarClock,
   CheckCircle2,
   CreditCard,
+  PieChart,
   PiggyBank,
+  Receipt,
   Target,
   TrendingUp,
   UserPlus,
@@ -28,6 +31,26 @@ import {
   computeRecurringBillsStatus,
 } from "@/lib/planning";
 import { getCategoryStyle, getTenantStatusMeta } from "./uiHelpers";
+
+function formatCompactCurrency(value) {
+  const num = Number(value) || 0;
+  const sign = num < 0 ? "-" : "";
+  const abs = Math.abs(num);
+
+  if (abs >= 1_000_000) {
+    const millions = (abs / 1_000_000).toFixed(1).replace(".", ",");
+    return `${sign}R$ ${millions}M`;
+  }
+  if (abs >= 1_000) {
+    const k = abs / 1_000;
+    const formatted =
+      k >= 10
+        ? Math.round(k).toString()
+        : k.toFixed(1).replace(".", ",").replace(/,0$/, "");
+    return `${sign}R$ ${formatted}k`;
+  }
+  return `${sign}R$ ${Math.round(abs)}`;
+}
 
 function DeltaBadge({ deltaPct, prevLabel, invertColors = false }) {
   if (deltaPct === null || deltaPct === undefined) return null;
@@ -73,6 +96,8 @@ export default function OverviewTab({
   onOpenTenantPicker,
 }) {
   const [hoveredMonthKey, setHoveredMonthKey] = useState(null);
+  const [chartMode, setChartMode] = useState("bars");
+  const [hoveredCategory, setHoveredCategory] = useState(null);
 
   const summary = useMemo(() => {
     let entradas = 0;
@@ -189,6 +214,151 @@ export default function OverviewTab({
     }
     return monthlySeries[monthlySeries.length - 1];
   }, [monthlySeries, hoveredMonthKey, selectedMonth]);
+
+  const balanceChart = useMemo(() => {
+    const saldos = monthlySeries.map((m) => m.entradas - m.saidas);
+    const rawMin = saldos.length > 0 ? Math.min(0, ...saldos) : 0;
+    const rawMax = saldos.length > 0 ? Math.max(0, ...saldos) : 0;
+
+    let domainMin = 0;
+    let domainMax = 1000;
+    if (rawMin !== 0 || rawMax !== 0) {
+      domainMin = rawMin < 0 ? rawMin * 1.12 : 0;
+      domainMax = rawMax > 0 ? rawMax * 1.12 : 0;
+      if (domainMax - domainMin < 1) {
+        domainMax = domainMin + 1000;
+      }
+    }
+
+    const span = domainMax - domainMin;
+    const plotLeft = 62;
+    const plotRight = 708;
+    const plotWidth = plotRight - plotLeft;
+    const plotTop = 24;
+    const plotBottom = 185;
+    const plotHeight = plotBottom - plotTop;
+
+    const toY = (val) => plotBottom - ((val - domainMin) / span) * plotHeight;
+    const zeroY = toY(0);
+
+    const ticks = [0, 0.25, 0.5, 0.75, 1].map((ratio) => {
+      const value = domainMin + span * ratio;
+      return {
+        ratio,
+        value,
+        y: toY(value),
+      };
+    });
+
+    const slotWidth =
+      monthlySeries.length > 0 ? plotWidth / monthlySeries.length : plotWidth;
+    const points = monthlySeries.map((m, idx) => {
+      const saldo = m.entradas - m.saidas;
+      const x = plotLeft + slotWidth * idx + slotWidth / 2;
+      const y = toY(saldo);
+      return {
+        ...m,
+        saldo,
+        x,
+        y,
+        slotX: plotLeft + slotWidth * idx,
+        slotWidth,
+      };
+    });
+
+    const linePath =
+      points.length >= 2
+        ? points
+            .map(
+              (p, i) =>
+                `${i === 0 ? "M" : "L"} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`
+            )
+            .join(" ")
+        : "";
+
+    const areaPath =
+      points.length >= 2
+        ? `${linePath} L ${points[points.length - 1].x.toFixed(
+            1
+          )} ${zeroY.toFixed(1)} L ${points[0].x.toFixed(1)} ${zeroY.toFixed(
+            1
+          )} Z`
+        : "";
+
+    return {
+      zeroY,
+      ticks,
+      points,
+      linePath,
+      areaPath,
+    };
+  }, [monthlySeries]);
+
+  const donutSegments = useMemo(() => {
+    const cats = summary.categories;
+    if (cats.length === 0 || summary.saidas <= 0) {
+      return [];
+    }
+
+    let baseList = cats.map((cat) => ({
+      ...cat,
+      hex:
+        getCategoryStyle(cat.nome, rules, trackingCategoryName).hex ||
+        "#64748b",
+      isGroupedOther: false,
+      groupedNames: [],
+    }));
+
+    if (baseList.length > 8) {
+      const head = baseList.slice(0, 7);
+      const tail = baseList.slice(7);
+      const otherValor = tail.reduce((acc, item) => acc + item.valor, 0);
+      const otherPct = Math.max(
+        1,
+        Math.round((otherValor / summary.saidas) * 100)
+      );
+      baseList = [
+        ...head,
+        {
+          nome: "Outras categorias",
+          valor: otherValor,
+          percentagem: otherPct,
+          hex: "#64748b",
+          isGroupedOther: true,
+          groupedNames: tail.map((t) => t.nome),
+        },
+      ];
+    }
+
+    const radius = 66;
+    const circumference = 2 * Math.PI * radius;
+    const gapPx = baseList.length > 1 ? 2 : 0;
+    let accumulatedLength = 0;
+
+    return baseList.map((item) => {
+      const fraction = item.valor / summary.saidas;
+      const rawLength = fraction * circumference;
+      const visibleLength = Math.max(2, rawLength - gapPx);
+      const strokeDasharray = `${visibleLength.toFixed(
+        2
+      )} ${circumference.toFixed(2)}`;
+      const strokeDashoffset = (-accumulatedLength).toFixed(2);
+      accumulatedLength += rawLength;
+
+      return {
+        ...item,
+        strokeDasharray,
+        strokeDashoffset,
+      };
+    });
+  }, [summary.categories, summary.saidas, rules, trackingCategoryName]);
+
+  const topExpenses = useMemo(() => {
+    return (classifiedPeriodTxs || [])
+      .filter((tx) => tx.valor < 0)
+      .sort((a, b) => Math.abs(b.valor) - Math.abs(a.valor))
+      .slice(0, 5);
+  }, [classifiedPeriodTxs]);
 
   const momComparison = useMemo(
     () => computeMonthOverMonthComparison(allClassifiedTxs, selectedMonth),
@@ -325,8 +495,8 @@ export default function OverviewTab({
       {/* Evolução Mensal + Painel Lateral */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
         {/* Gráfico SVG de Evolução Mensal */}
-        <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs dark:border-slate-800 dark:bg-slate-900 lg:col-span-2">
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0 rounded-2xl border border-slate-200 bg-white p-6 shadow-xs dark:border-slate-800 dark:bg-slate-900 lg:col-span-2">
+          <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
             <div>
               <h2 className="flex items-center gap-2 text-base font-semibold text-slate-900 dark:text-slate-100">
                 <TrendingUp className="h-4 w-4 text-blue-600 dark:text-blue-400" />
@@ -337,198 +507,409 @@ export default function OverviewTab({
               </p>
             </div>
 
-            <div className="flex items-center gap-4 text-xs font-medium">
-              <span className="flex items-center gap-1.5 text-slate-600 dark:text-slate-300">
-                <span className="h-2.5 w-2.5 rounded-xs bg-emerald-500" />
-                Entradas
-              </span>
-              {rentalsEnabled && (
-                <span className="flex items-center gap-1.5 text-slate-600 dark:text-slate-300">
-                  <span className="h-2.5 w-2.5 rounded-xs bg-blue-500" />
-                  {trackingCategoryName}
-                </span>
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="inline-flex rounded-xl border border-slate-200 bg-slate-50 p-0.5 text-xs font-medium dark:border-slate-700 dark:bg-slate-800/80">
+                <button
+                  type="button"
+                  onClick={() => setChartMode("bars")}
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 transition ${
+                    chartMode === "bars"
+                      ? "bg-white text-slate-900 shadow-xs dark:bg-slate-900 dark:text-slate-100"
+                      : "text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200"
+                  }`}
+                >
+                  <BarChart3 className="h-3.5 w-3.5" />
+                  Barras
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setChartMode("balance")}
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 transition ${
+                    chartMode === "balance"
+                      ? "bg-white text-slate-900 shadow-xs dark:bg-slate-900 dark:text-slate-100"
+                      : "text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200"
+                  }`}
+                >
+                  <TrendingUp className="h-3.5 w-3.5" />
+                  Saldo Mensal
+                </button>
+              </div>
+
+              {chartMode === "bars" ? (
+                <div className="flex items-center gap-3 text-xs font-medium">
+                  <span className="flex items-center gap-1.5 text-slate-600 dark:text-slate-300">
+                    <span className="h-2.5 w-2.5 rounded-xs bg-emerald-500" />
+                    Entradas
+                  </span>
+                  {rentalsEnabled && (
+                    <span className="flex items-center gap-1.5 text-slate-600 dark:text-slate-300">
+                      <span className="h-2.5 w-2.5 rounded-xs bg-blue-500" />
+                      {trackingCategoryName}
+                    </span>
+                  )}
+                  <span className="flex items-center gap-1.5 text-slate-600 dark:text-slate-300">
+                    <span className="h-2.5 w-2.5 rounded-xs bg-rose-500" />
+                    Saídas
+                  </span>
+                </div>
+              ) : (
+                <div className="flex items-center gap-3 text-xs font-medium">
+                  <span className="flex items-center gap-1.5 text-slate-600 dark:text-slate-300">
+                    <span className="h-2.5 w-2.5 rounded-full bg-emerald-500" />
+                    Saldo positivo
+                  </span>
+                  <span className="flex items-center gap-1.5 text-slate-600 dark:text-slate-300">
+                    <span className="h-2.5 w-2.5 rounded-full bg-rose-500" />
+                    Saldo negativo
+                  </span>
+                </div>
               )}
-              <span className="flex items-center gap-1.5 text-slate-600 dark:text-slate-300">
-                <span className="h-2.5 w-2.5 rounded-xs bg-rose-500" />
-                Saídas
-              </span>
             </div>
           </div>
 
-          {activeHoverItem && (
-            <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-50 px-4 py-2.5 text-xs dark:bg-slate-800/70">
-              <span className="font-semibold text-slate-800 dark:text-slate-100">
-                {activeHoverItem.label}
-              </span>
-              <div className="flex flex-wrap items-center gap-4">
-                <span className="text-emerald-600 dark:text-emerald-400">
-                  Entradas: <strong>{formatCurrency(activeHoverItem.entradas)}</strong>
+          {activeHoverItem && (() => {
+            const hoverSaldo = activeHoverItem.entradas - activeHoverItem.saidas;
+            const hoverSavingsRate =
+              activeHoverItem.entradas > 0
+                ? Math.round((hoverSaldo / activeHoverItem.entradas) * 100)
+                : null;
+
+            return (
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-50 px-4 py-2.5 text-xs dark:bg-slate-800/70">
+                <span className="font-semibold text-slate-800 dark:text-slate-100">
+                  {activeHoverItem.label}
                 </span>
-                {rentalsEnabled && (
-                  <span className="text-blue-600 dark:text-blue-400">
-                    {trackingCategoryName}:{" "}
-                    <strong>{formatCurrency(activeHoverItem.alugueis)}</strong>
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                  <span className="text-emerald-600 dark:text-emerald-400">
+                    Entradas: <strong>{formatCurrency(activeHoverItem.entradas)}</strong>
                   </span>
-                )}
-                <span className="text-rose-600 dark:text-rose-400">
-                  Saídas: <strong>{formatCurrency(activeHoverItem.saidas)}</strong>
-                </span>
-                {!rentalsEnabled && (
+                  {rentalsEnabled && (
+                    <span className="text-blue-600 dark:text-blue-400">
+                      {trackingCategoryName}:{" "}
+                      <strong>{formatCurrency(activeHoverItem.alugueis)}</strong>
+                    </span>
+                  )}
+                  <span className="text-rose-600 dark:text-rose-400">
+                    Saídas: <strong>{formatCurrency(activeHoverItem.saidas)}</strong>
+                  </span>
                   <span
                     className={
-                      activeHoverItem.entradas - activeHoverItem.saidas >= 0
+                      hoverSaldo >= 0
                         ? "text-slate-700 dark:text-slate-200"
                         : "text-rose-600 dark:text-rose-400"
                     }
                   >
-                    Saldo:{" "}
+                    Saldo: <strong>{formatCurrency(hoverSaldo)}</strong>
+                  </span>
+                  <span className="text-slate-600 dark:text-slate-300">
+                    Economia:{" "}
                     <strong>
-                      {formatCurrency(
-                        activeHoverItem.entradas - activeHoverItem.saidas
-                      )}
+                      {hoverSavingsRate !== null ? `${hoverSavingsRate}%` : "—"}
                     </strong>
                   </span>
-                )}
+                </div>
               </div>
-            </div>
-          )}
+            );
+          })()}
 
           {monthlySeries.length > 0 ? (
             <div className="w-full overflow-x-auto">
-              <svg
-                viewBox="0 0 720 230"
-                className="h-56 w-full min-w-[440px]"
-                role="img"
-                aria-label={
-                  rentalsEnabled
-                    ? "Gráfico de evolução mensal de entradas, aluguéis e saídas"
-                    : "Gráfico de evolução mensal de entradas e saídas"
-                }
-              >
-                {[0.25, 0.5, 0.75, 1].map((ratio) => {
-                  const y = 185 - ratio * 155;
-                  return (
-                    <line
-                      key={ratio}
-                      x1="12"
-                      y1={y}
-                      x2="708"
-                      y2={y}
-                      className="stroke-slate-200 dark:stroke-slate-800"
-                      strokeDasharray="4 4"
-                      strokeWidth="1"
-                    />
-                  );
-                })}
-                <line
-                  x1="12"
-                  y1="185"
-                  x2="708"
-                  y2="185"
-                  className="stroke-slate-300 dark:stroke-slate-700"
-                  strokeWidth="1"
-                />
+              {chartMode === "bars" ? (
+                <svg
+                  viewBox="0 0 720 230"
+                  className="h-56 w-full min-w-[480px]"
+                  role="img"
+                  aria-label={
+                    rentalsEnabled
+                      ? "Gráfico de evolução mensal de entradas, aluguéis e saídas"
+                      : "Gráfico de evolução mensal de entradas e saídas"
+                  }
+                >
+                  {[0, 0.25, 0.5, 0.75, 1].map((ratio) => {
+                    const y = 185 - ratio * 161;
+                    const labelVal = maxChartValue * ratio;
+                    return (
+                      <g key={ratio}>
+                        <line
+                          x1="62"
+                          y1={y}
+                          x2="708"
+                          y2={y}
+                          className={
+                            ratio === 0
+                              ? "stroke-slate-300 dark:stroke-slate-700"
+                              : "stroke-slate-200 dark:stroke-slate-800"
+                          }
+                          strokeDasharray={ratio === 0 ? undefined : "4 4"}
+                          strokeWidth="1"
+                        />
+                        <text
+                          x="54"
+                          y={y}
+                          textAnchor="end"
+                          dominantBaseline="middle"
+                          className="fill-slate-400 text-[10px] font-medium dark:fill-slate-500"
+                        >
+                          {formatCompactCurrency(labelVal)}
+                        </text>
+                      </g>
+                    );
+                  })}
 
-                {monthlySeries.map((m, idx) => {
-                  const slotWidth = 696 / monthlySeries.length;
-                  const centerX = 12 + slotWidth * idx + slotWidth / 2;
-                  const barW = rentalsEnabled
-                    ? Math.min(18, Math.max(8, slotWidth * 0.2))
-                    : Math.min(22, Math.max(10, slotWidth * 0.26));
-                  const gap = rentalsEnabled ? 3 : 4;
+                  {monthlySeries.map((m, idx) => {
+                    const plotLeft = 62;
+                    const plotWidth = 646;
+                    const slotWidth = plotWidth / monthlySeries.length;
+                    const centerX = plotLeft + slotWidth * idx + slotWidth / 2;
+                    const barW = rentalsEnabled
+                      ? Math.min(18, Math.max(8, slotWidth * 0.2))
+                      : Math.min(22, Math.max(10, slotWidth * 0.26));
+                    const gap = rentalsEnabled ? 3 : 4;
 
-                  const hIn = Math.max(2, (m.entradas / maxChartValue) * 155);
-                  const hRent = Math.max(
-                    m.alugueis > 0 ? 2 : 0,
-                    (m.alugueis / maxChartValue) * 155
-                  );
-                  const hOut = Math.max(2, (m.saidas / maxChartValue) * 155);
+                    const hIn = Math.max(2, (m.entradas / maxChartValue) * 161);
+                    const hRent = Math.max(
+                      m.alugueis > 0 ? 2 : 0,
+                      (m.alugueis / maxChartValue) * 161
+                    );
+                    const hOut = Math.max(2, (m.saidas / maxChartValue) * 161);
 
-                  const isSelected = selectedMonth === m.monthKey;
+                    const isSelected = selectedMonth === m.monthKey;
 
-                  return (
-                    <g
-                      key={m.monthKey}
-                      onMouseEnter={() => setHoveredMonthKey(m.monthKey)}
-                      onMouseLeave={() => setHoveredMonthKey(null)}
-                      onClick={() => onSelectMonth(m.monthKey)}
-                      className="cursor-pointer"
-                    >
-                      <rect
-                        x={12 + slotWidth * idx + 2}
-                        y="16"
-                        width={slotWidth - 4}
-                        height="196"
-                        rx="8"
-                        className={
-                          isSelected
-                            ? "fill-blue-500/10 stroke-blue-500/40"
-                            : "fill-transparent hover:fill-slate-500/5"
-                        }
-                      />
-                      {rentalsEnabled ? (
-                        <>
-                          <rect
-                            x={centerX - barW * 1.5 - gap}
-                            y={185 - hIn}
-                            width={barW}
-                            height={hIn}
-                            rx="3"
-                            className="fill-emerald-500"
-                          />
-                          <rect
-                            x={centerX - barW * 0.5}
-                            y={185 - hRent}
-                            width={barW}
-                            height={hRent}
-                            rx="3"
-                            className="fill-blue-500"
-                          />
-                          <rect
-                            x={centerX + barW * 0.5 + gap}
-                            y={185 - hOut}
-                            width={barW}
-                            height={hOut}
-                            rx="3"
-                            className="fill-rose-500"
-                          />
-                        </>
-                      ) : (
-                        <>
-                          <rect
-                            x={centerX - barW - gap / 2}
-                            y={185 - hIn}
-                            width={barW}
-                            height={hIn}
-                            rx="3"
-                            className="fill-emerald-500"
-                          />
-                          <rect
-                            x={centerX + gap / 2}
-                            y={185 - hOut}
-                            width={barW}
-                            height={hOut}
-                            rx="3"
-                            className="fill-rose-500"
-                          />
-                        </>
-                      )}
-                      <text
-                        x={centerX}
-                        y="204"
-                        textAnchor="middle"
-                        className={`text-[10px] font-medium ${
-                          isSelected
-                            ? "fill-blue-600 dark:fill-blue-400"
-                            : "fill-slate-500 dark:fill-slate-400"
-                        }`}
+                    return (
+                      <g
+                        key={m.monthKey}
+                        onMouseEnter={() => setHoveredMonthKey(m.monthKey)}
+                        onMouseLeave={() => setHoveredMonthKey(null)}
+                        onClick={() => onSelectMonth(m.monthKey)}
+                        className="cursor-pointer"
                       >
-                        {m.label}
+                        <rect
+                          x={plotLeft + slotWidth * idx + 2}
+                          y="16"
+                          width={Math.max(8, slotWidth - 4)}
+                          height="196"
+                          rx="8"
+                          className={
+                            isSelected
+                              ? "fill-blue-500/10 stroke-blue-500/40"
+                              : "fill-transparent hover:fill-slate-500/5"
+                          }
+                        />
+                        {rentalsEnabled ? (
+                          <>
+                            <rect
+                              x={centerX - barW * 1.5 - gap}
+                              y={185 - hIn}
+                              width={barW}
+                              height={hIn}
+                              rx="3"
+                              className="fill-emerald-500"
+                            />
+                            <rect
+                              x={centerX - barW * 0.5}
+                              y={185 - hRent}
+                              width={barW}
+                              height={hRent}
+                              rx="3"
+                              className="fill-blue-500"
+                            />
+                            <rect
+                              x={centerX + barW * 0.5 + gap}
+                              y={185 - hOut}
+                              width={barW}
+                              height={hOut}
+                              rx="3"
+                              className="fill-rose-500"
+                            />
+                          </>
+                        ) : (
+                          <>
+                            <rect
+                              x={centerX - barW - gap / 2}
+                              y={185 - hIn}
+                              width={barW}
+                              height={hIn}
+                              rx="3"
+                              className="fill-emerald-500"
+                            />
+                            <rect
+                              x={centerX + gap / 2}
+                              y={185 - hOut}
+                              width={barW}
+                              height={hOut}
+                              rx="3"
+                              className="fill-rose-500"
+                            />
+                          </>
+                        )}
+                        <text
+                          x={centerX}
+                          y="204"
+                          textAnchor="middle"
+                          className={`text-[10px] font-medium ${
+                            isSelected
+                              ? "fill-blue-600 dark:fill-blue-400"
+                              : "fill-slate-500 dark:fill-slate-400"
+                          }`}
+                        >
+                          {m.label}
+                        </text>
+                      </g>
+                    );
+                  })}
+                </svg>
+              ) : (
+                <svg
+                  viewBox="0 0 720 230"
+                  className="h-56 w-full min-w-[480px]"
+                  role="img"
+                  aria-label="Gráfico de evolução mensal do saldo líquido"
+                >
+                  <defs>
+                    <linearGradient
+                      id="mycontrol-balance-area"
+                      x1="0"
+                      y1="0"
+                      x2="0"
+                      y2="1"
+                    >
+                      <stop offset="0%" stopColor="#3b82f6" stopOpacity="0.28" />
+                      <stop offset="100%" stopColor="#3b82f6" stopOpacity="0.03" />
+                    </linearGradient>
+                  </defs>
+
+                  {balanceChart.ticks.map((tick) => (
+                    <g key={tick.ratio}>
+                      <line
+                        x1="62"
+                        y1={tick.y}
+                        x2="708"
+                        y2={tick.y}
+                        className="stroke-slate-200 dark:stroke-slate-800"
+                        strokeDasharray="4 4"
+                        strokeWidth="1"
+                      />
+                      <text
+                        x="54"
+                        y={tick.y}
+                        textAnchor="end"
+                        dominantBaseline="middle"
+                        className="fill-slate-400 text-[10px] font-medium dark:fill-slate-500"
+                      >
+                        {formatCompactCurrency(tick.value)}
                       </text>
                     </g>
-                  );
-                })}
-              </svg>
+                  ))}
+
+                  <line
+                    x1="62"
+                    y1={balanceChart.zeroY}
+                    x2="708"
+                    y2={balanceChart.zeroY}
+                    className="stroke-slate-400 dark:stroke-slate-600"
+                    strokeWidth="1.2"
+                  />
+
+                  {balanceChart.areaPath && (
+                    <path
+                      d={balanceChart.areaPath}
+                      fill="url(#mycontrol-balance-area)"
+                    />
+                  )}
+
+                  {balanceChart.linePath && (
+                    <path
+                      d={balanceChart.linePath}
+                      fill="none"
+                      stroke="#3b82f6"
+                      strokeWidth="2.5"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  )}
+
+                  {balanceChart.points.map((p) => {
+                    const isSelected = selectedMonth === p.monthKey;
+                    const isFocused = activeHoverItem?.monthKey === p.monthKey;
+                    const labelY =
+                      p.saldo >= 0
+                        ? Math.max(14, p.y - 11)
+                        : Math.min(180, p.y + 16);
+
+                    return (
+                      <g
+                        key={p.monthKey}
+                        onMouseEnter={() => setHoveredMonthKey(p.monthKey)}
+                        onMouseLeave={() => setHoveredMonthKey(null)}
+                        onClick={() => onSelectMonth(p.monthKey)}
+                        className="cursor-pointer"
+                      >
+                        <rect
+                          x={p.slotX + 2}
+                          y="16"
+                          width={Math.max(8, p.slotWidth - 4)}
+                          height="196"
+                          rx="8"
+                          className={
+                            isSelected
+                              ? "fill-blue-500/10 stroke-blue-500/40"
+                              : "fill-transparent hover:fill-slate-500/5"
+                          }
+                        />
+                        {isFocused && (
+                          <line
+                            x1={p.x}
+                            y1="24"
+                            x2={p.x}
+                            y2="185"
+                            stroke="#3b82f6"
+                            strokeOpacity="0.35"
+                            strokeDasharray="3 3"
+                            strokeWidth="1"
+                          />
+                        )}
+                        <circle
+                          cx={p.x}
+                          cy={p.y}
+                          r={isFocused ? 5.5 : 4}
+                          strokeWidth="2"
+                          className={
+                            p.saldo >= 0
+                              ? "fill-emerald-500 stroke-white dark:stroke-slate-900"
+                              : "fill-rose-500 stroke-white dark:stroke-slate-900"
+                          }
+                        />
+                        {isFocused && (
+                          <text
+                            x={p.x}
+                            y={labelY}
+                            textAnchor="middle"
+                            className={`text-[10px] font-bold ${
+                              p.saldo >= 0
+                                ? "fill-emerald-600 dark:fill-emerald-400"
+                                : "fill-rose-600 dark:fill-rose-400"
+                            }`}
+                          >
+                            {formatCompactCurrency(p.saldo)}
+                          </text>
+                        )}
+                        <text
+                          x={p.x}
+                          y="204"
+                          textAnchor="middle"
+                          className={`text-[10px] font-medium ${
+                            isSelected
+                              ? "fill-blue-600 dark:fill-blue-400"
+                              : "fill-slate-500 dark:fill-slate-400"
+                          }`}
+                        >
+                          {p.label}
+                        </text>
+                      </g>
+                    );
+                  })}
+                </svg>
+              )}
             </div>
           ) : (
             <div className="flex h-56 items-center justify-center rounded-xl border border-dashed border-slate-200 text-sm text-slate-400 dark:border-slate-800">
@@ -539,7 +920,7 @@ export default function OverviewTab({
 
         {/* Resumo Lateral: Aluguéis (opcional) ou Finanças Pessoais */}
         {rentalsEnabled ? (
-          <div className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-6 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+          <div className="flex min-w-0 flex-col justify-between rounded-2xl border border-slate-200 bg-white p-6 shadow-xs dark:border-slate-800 dark:bg-slate-900">
             <div>
               <div className="flex items-center justify-between gap-2">
                 <h2 className="truncate text-base font-semibold text-slate-900 dark:text-slate-100">
@@ -638,7 +1019,7 @@ export default function OverviewTab({
             </button>
           </div>
         ) : (
-          <div className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-6 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+          <div className="flex min-w-0 flex-col justify-between rounded-2xl border border-slate-200 bg-white p-6 shadow-xs dark:border-slate-800 dark:bg-slate-900">
             <div>
               <div className="flex items-center justify-between gap-2">
                 <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
@@ -733,7 +1114,7 @@ export default function OverviewTab({
 
       {/* Resumo de Planejamento: Orçamentos + Contas a Pagar */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-        <div className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-6 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+        <div className="flex min-w-0 flex-col justify-between rounded-2xl border border-slate-200 bg-white p-6 shadow-xs dark:border-slate-800 dark:bg-slate-900">
           <div>
             <div className="flex items-center justify-between gap-2">
               <h2 className="flex items-center gap-2 text-base font-semibold text-slate-900 dark:text-slate-100">
@@ -809,7 +1190,7 @@ export default function OverviewTab({
           )}
         </div>
 
-        <div className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-6 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+        <div className="flex min-w-0 flex-col justify-between rounded-2xl border border-slate-200 bg-white p-6 shadow-xs dark:border-slate-800 dark:bg-slate-900">
           <div>
             <div className="flex items-center justify-between gap-2">
               <h2 className="flex items-center gap-2 text-base font-semibold text-slate-900 dark:text-slate-100">
@@ -900,15 +1281,16 @@ export default function OverviewTab({
         </div>
       </div>
 
-      {/* Distribuição de Gastos (clicável -> abre Extrato filtrado) */}
-      <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+      {/* Distribuição de Gastos (Donut + lista clicável -> abre Extrato filtrado) */}
+      <div className="min-w-0 rounded-2xl border border-slate-200 bg-white p-6 shadow-xs dark:border-slate-800 dark:bg-slate-900">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+            <h2 className="flex items-center gap-2 text-base font-semibold text-slate-900 dark:text-slate-100">
+              <PieChart className="h-4 w-4 text-blue-600 dark:text-blue-400" />
               Distribuição de Gastos por Categoria
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Clique em uma categoria para abrir os lançamentos correspondentes no extrato.
+              Passe o mouse para destacar ou clique em uma categoria para abrir o extrato filtrado.
             </p>
           </div>
           <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
@@ -917,41 +1299,147 @@ export default function OverviewTab({
         </div>
 
         {summary.categories.length > 0 ? (
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-            {summary.categories.map((cat) => {
-              const style = getCategoryStyle(
-                cat.nome,
-                rules,
-                trackingCategoryName
-              );
-              return (
-                <button
-                  key={cat.nome}
-                  type="button"
-                  onClick={() => onOpenExtratoWithCategory(cat.nome)}
-                  className="group rounded-xl border border-slate-100 bg-slate-50/50 p-3.5 text-left transition hover:border-blue-300 hover:bg-blue-50/40 dark:border-slate-800 dark:bg-slate-950/30 dark:hover:border-blue-800 dark:hover:bg-blue-950/20"
-                >
-                  <div className="mb-2 flex items-center justify-between gap-2 text-sm">
-                    <span className="flex items-center gap-2 font-medium text-slate-800 group-hover:text-blue-700 dark:text-slate-100 dark:group-hover:text-blue-300">
-                      <span className={`h-2.5 w-2.5 rounded-full ${style.dot}`} />
-                      {cat.nome}
-                    </span>
-                    <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">
-                      {formatCurrency(cat.valor)}{" "}
-                      <span className="font-normal text-slate-400">
-                        ({cat.percentagem}%)
+          <div className="grid grid-cols-1 items-center gap-6 lg:grid-cols-12">
+            {/* Gráfico Donut SVG Interativo */}
+            <div className="flex min-w-0 flex-col items-center justify-center lg:col-span-4">
+              {(() => {
+                const centerCat = hoveredCategory
+                  ? summary.categories.find((c) => c.nome === hoveredCategory) ||
+                    donutSegments.find((s) => s.nome === hoveredCategory) ||
+                    null
+                  : null;
+
+                return (
+                  <div className="relative flex h-48 w-48 items-center justify-center">
+                    <svg
+                      viewBox="0 0 180 180"
+                      className="h-48 w-48"
+                      role="img"
+                      aria-label="Gráfico de rosca da distribuição de gastos por categoria"
+                    >
+                      <circle
+                        cx="90"
+                        cy="90"
+                        r="66"
+                        fill="none"
+                        strokeWidth="22"
+                        className="stroke-slate-100 dark:stroke-slate-800"
+                      />
+                      {donutSegments.map((seg) => {
+                        const isSegmentHovered =
+                          hoveredCategory === seg.nome ||
+                          (seg.isGroupedOther &&
+                            Array.isArray(seg.groupedNames) &&
+                            seg.groupedNames.includes(hoveredCategory));
+
+                        return (
+                          <circle
+                            key={seg.nome}
+                            cx="90"
+                            cy="90"
+                            r="66"
+                            fill="none"
+                            stroke={seg.hex}
+                            strokeWidth={isSegmentHovered ? 25 : 21}
+                            strokeDasharray={seg.strokeDasharray}
+                            strokeDashoffset={seg.strokeDashoffset}
+                            transform="rotate(-90 90 90)"
+                            onMouseEnter={() => setHoveredCategory(seg.nome)}
+                            onMouseLeave={() => setHoveredCategory(null)}
+                            onClick={() => {
+                              if (!seg.isGroupedOther) {
+                                onOpenExtratoWithCategory(seg.nome);
+                              }
+                            }}
+                            className={`${
+                              seg.isGroupedOther ? "cursor-default" : "cursor-pointer"
+                            } transition-all duration-150 ${
+                              hoveredCategory && !isSegmentHovered
+                                ? "opacity-35"
+                                : "opacity-100"
+                            }`}
+                          />
+                        );
+                      })}
+                    </svg>
+
+                    <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-8 text-center">
+                      <span className="line-clamp-2 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                        {centerCat ? centerCat.nome : "Total Saídas"}
                       </span>
-                    </span>
+                      <span className="mt-0.5 text-sm font-bold text-slate-900 dark:text-slate-100">
+                        {formatCurrency(
+                          centerCat ? centerCat.valor : summary.saidas
+                        )}
+                      </span>
+                      <span className="mt-0.5 text-[11px] font-medium text-slate-400 dark:text-slate-500">
+                        {centerCat
+                          ? `${centerCat.percentagem}% das saídas`
+                          : `${summary.categories.length} categoria${
+                              summary.categories.length === 1 ? "" : "s"
+                            }`}
+                      </span>
+                    </div>
                   </div>
-                  <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
-                    <div
-                      className={`h-2 rounded-full transition-all ${style.bar}`}
-                      style={{ width: `${Math.max(2, cat.percentagem)}%` }}
-                    />
-                  </div>
-                </button>
-              );
-            })}
+                );
+              })()}
+            </div>
+
+            {/* Cards de Categorias clicáveis */}
+            <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 lg:col-span-8">
+              {summary.categories.map((cat) => {
+                const style = getCategoryStyle(
+                  cat.nome,
+                  rules,
+                  trackingCategoryName
+                );
+                const isCardHovered =
+                  hoveredCategory === cat.nome ||
+                  (hoveredCategory === "Outras categorias" &&
+                    donutSegments.some(
+                      (s) =>
+                        s.isGroupedOther &&
+                        Array.isArray(s.groupedNames) &&
+                        s.groupedNames.includes(cat.nome)
+                    ));
+
+                return (
+                  <button
+                    key={cat.nome}
+                    type="button"
+                    onMouseEnter={() => setHoveredCategory(cat.nome)}
+                    onMouseLeave={() => setHoveredCategory(null)}
+                    onClick={() => onOpenExtratoWithCategory(cat.nome)}
+                    className={`group min-w-0 rounded-xl border p-3.5 text-left transition ${
+                      isCardHovered
+                        ? "border-blue-400 bg-blue-50/60 dark:border-blue-700 dark:bg-blue-950/30"
+                        : "border-slate-100 bg-slate-50/50 hover:border-blue-300 hover:bg-blue-50/40 dark:border-slate-800 dark:bg-slate-950/30 dark:hover:border-blue-800 dark:hover:bg-blue-950/20"
+                    }`}
+                  >
+                    <div className="mb-2 flex items-center justify-between gap-2 text-sm">
+                      <span className="flex min-w-0 items-center gap-2 font-medium text-slate-800 group-hover:text-blue-700 dark:text-slate-100 dark:group-hover:text-blue-300">
+                        <span
+                          className={`h-2.5 w-2.5 shrink-0 rounded-full ${style.dot}`}
+                        />
+                        <span className="truncate">{cat.nome}</span>
+                      </span>
+                      <span className="shrink-0 text-xs font-semibold text-slate-600 dark:text-slate-300">
+                        {formatCurrency(cat.valor)}{" "}
+                        <span className="font-normal text-slate-400">
+                          ({cat.percentagem}%)
+                        </span>
+                      </span>
+                    </div>
+                    <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
+                      <div
+                        className={`h-2 rounded-full transition-all ${style.bar}`}
+                        style={{ width: `${Math.max(2, cat.percentagem)}%` }}
+                      />
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
           </div>
         ) : (
           <p className="py-6 text-center text-sm text-slate-400 dark:text-slate-500">
@@ -959,6 +1447,75 @@ export default function OverviewTab({
           </p>
         )}
       </div>
+
+      {/* Top 5 Maiores Despesas do Período */}
+      {topExpenses.length > 0 && (
+        <div className="min-w-0 rounded-2xl border border-slate-200 bg-white p-6 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+            <div className="min-w-0">
+              <h2 className="flex items-center gap-2 text-base font-semibold text-slate-900 dark:text-slate-100">
+                <Receipt className="h-4 w-4 text-rose-500" />
+                Top 5 Maiores Despesas do Período
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Maiores saídas individuais registradas em {formatMonthLabel(selectedMonth).toLowerCase()}.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => onOpenExtratoWithCategory("ALL")}
+              className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-blue-600 hover:underline dark:text-blue-400"
+            >
+              Ver extrato
+              <ArrowRight className="h-3.5 w-3.5" />
+            </button>
+          </div>
+
+          <div className="space-y-2">
+            {topExpenses.map((tx, idx) => {
+              const style = getCategoryStyle(
+                tx.categoria,
+                rules,
+                trackingCategoryName
+              );
+              return (
+                <button
+                  key={tx.id}
+                  type="button"
+                  onClick={() => onOpenExtratoWithCategory(tx.categoria)}
+                  className="flex w-full min-w-0 items-center justify-between gap-3 overflow-hidden rounded-xl border border-slate-100 bg-slate-50/50 px-3.5 py-2.5 text-left transition hover:border-blue-300 hover:bg-blue-50/40 dark:border-slate-800 dark:bg-slate-950/30 dark:hover:border-blue-800 dark:hover:bg-blue-950/20"
+                >
+                  <div className="flex min-w-0 flex-1 items-center gap-3">
+                    <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-slate-200/80 text-xs font-bold text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                      {idx + 1}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <p
+                        className="truncate text-xs font-semibold text-slate-800 dark:text-slate-100"
+                        title={tx.descricao}
+                      >
+                        {tx.descricao}
+                      </p>
+                      <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+                        <span className="font-mono">{tx.dateBR}</span>
+                        <span>·</span>
+                        <span
+                          className={`inline-flex items-center rounded-md border px-1.5 py-0.5 text-[10px] font-semibold ${style.badge}`}
+                        >
+                          {tx.categoria}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                  <span className="shrink-0 font-mono text-xs font-bold text-rose-600 dark:text-rose-400">
+                    {formatCurrency(tx.valor)}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

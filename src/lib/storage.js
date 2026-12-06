@@ -205,19 +205,87 @@ function sanitizeRecurringBills(raw) {
     });
 }
 
-export function getInitialState() {
+function createProfileId() {
+  return `profile-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+}
+
+export function createEmptyProfile(name = "Perfil Principal", options = {}) {
+  const { id, rentalsEnabled = false, trackingConfig = null } = options;
+  const cleanName = (name || "").trim().slice(0, 40) || "Perfil Principal";
+
   return {
+    id: id || createProfileId(),
+    name: cleanName,
     transactions: [],
     tenants: [],
     rules: DEFAULT_RULES,
     imports: [],
     budgets: {},
     recurringBills: [],
-    theme: "light",
     settings: {
       ...DEFAULT_SETTINGS,
-      modules: { ...DEFAULT_SETTINGS.modules },
+      ...(trackingConfig || {}),
+      modules: {
+        ...DEFAULT_SETTINGS.modules,
+        rentals: Boolean(rentalsEnabled),
+      },
     },
+  };
+}
+
+export function sanitizeProfile(rawProfile, index = 0) {
+  if (!rawProfile || typeof rawProfile !== "object") {
+    return createEmptyProfile(
+      index === 0 ? "Perfil Principal" : `Perfil ${index + 1}`,
+      { id: index === 0 ? "profile-default" : `profile-${index}` }
+    );
+  }
+
+  const transactions = Array.isArray(rawProfile.transactions)
+    ? rawProfile.transactions
+    : [];
+  const tenants = Array.isArray(rawProfile.tenants) ? rawProfile.tenants : [];
+  const savedRulesVersion = Number(rawProfile.settings?.rulesVersion) || 1;
+  const settings = normalizeSettings(rawProfile.settings, {
+    hasLegacyTenants: tenants.length > 0,
+    hasLegacyTxs: transactions.length > 0,
+  });
+
+  const rawName =
+    typeof rawProfile.name === "string" ? rawProfile.name.trim().slice(0, 40) : "";
+  const isVilaOrigin =
+    tenants.length > 0 ||
+    settings.rentalModuleName.toLowerCase().includes("vila");
+  const fallbackName = isVilaOrigin
+    ? "Gestão da Vila"
+    : index === 0
+    ? "Perfil Principal"
+    : `Perfil ${index + 1}`;
+
+  return {
+    id: String(
+      rawProfile.id || (index === 0 ? "profile-default" : `profile-${index}`)
+    ),
+    name: rawName || fallbackName,
+    transactions,
+    tenants,
+    rules: migrateRulesIfNeeded(rawProfile.rules, savedRulesVersion),
+    imports: Array.isArray(rawProfile.imports) ? rawProfile.imports : [],
+    budgets: sanitizeBudgets(rawProfile.budgets),
+    recurringBills: sanitizeRecurringBills(rawProfile.recurringBills),
+    settings,
+  };
+}
+
+export function getInitialState() {
+  const defaultProfile = createEmptyProfile("Perfil Principal", {
+    id: "profile-default",
+  });
+  return {
+    version: 5,
+    theme: "light",
+    activeProfileId: defaultProfile.id,
+    profiles: [defaultProfile],
   };
 }
 
@@ -229,23 +297,40 @@ export function sanitizeState(parsed) {
   const base = getInitialState();
   if (!parsed || typeof parsed !== "object") return base;
 
-  const transactions = Array.isArray(parsed.transactions) ? parsed.transactions : [];
-  const tenants = Array.isArray(parsed.tenants) ? parsed.tenants : [];
-  const savedRulesVersion = Number(parsed.settings?.rulesVersion) || 1;
+  const theme = parsed.theme === "dark" ? "dark" : "light";
+
+  if (Array.isArray(parsed.profiles) && parsed.profiles.length > 0) {
+    const profiles = parsed.profiles.map((p, idx) => sanitizeProfile(p, idx));
+    const hasActive = profiles.some((p) => p.id === parsed.activeProfileId);
+    return {
+      version: 5,
+      theme,
+      activeProfileId: hasActive ? parsed.activeProfileId : profiles[0].id,
+      profiles,
+    };
+  }
+
+  const migratedProfile = sanitizeProfile(
+    { ...parsed, id: "profile-default" },
+    0
+  );
 
   return {
-    transactions,
-    tenants,
-    rules: migrateRulesIfNeeded(parsed.rules, savedRulesVersion),
-    imports: Array.isArray(parsed.imports) ? parsed.imports : [],
-    budgets: sanitizeBudgets(parsed.budgets),
-    recurringBills: sanitizeRecurringBills(parsed.recurringBills),
-    theme: parsed.theme === "dark" ? "dark" : "light",
-    settings: normalizeSettings(parsed.settings, {
-      hasLegacyTenants: tenants.length > 0,
-      hasLegacyTxs: transactions.length > 0,
-    }),
+    version: 5,
+    theme,
+    activeProfileId: migratedProfile.id,
+    profiles: [migratedProfile],
   };
+}
+
+export function getActiveProfile(rootState) {
+  const profiles = rootState?.profiles;
+  if (!Array.isArray(profiles) || profiles.length === 0) {
+    return getInitialState().profiles[0];
+  }
+  return (
+    profiles.find((p) => p.id === rootState.activeProfileId) || profiles[0]
+  );
 }
 
 export function loadAppState() {
@@ -305,6 +390,65 @@ export function updateAppState(updater) {
   listeners.forEach((listener) => listener());
 }
 
+export function updateActiveProfile(updater) {
+  updateAppState((prev) => {
+    const active = getActiveProfile(prev);
+    const nextProfile =
+      typeof updater === "function" ? updater(active) : updater;
+    return {
+      ...prev,
+      profiles: prev.profiles.map((p) =>
+        p.id === active.id ? nextProfile : p
+      ),
+    };
+  });
+}
+
+export function switchProfile(profileId) {
+  updateAppState((prev) => {
+    if (!prev.profiles.some((p) => p.id === profileId)) return prev;
+    return {
+      ...prev,
+      activeProfileId: profileId,
+    };
+  });
+}
+
+export function createAndSwitchProfile(name, options = {}) {
+  const newProfile = createEmptyProfile(name, options);
+  updateAppState((prev) => ({
+    ...prev,
+    activeProfileId: newProfile.id,
+    profiles: [...prev.profiles, newProfile],
+  }));
+  return newProfile;
+}
+
+export function renameProfile(profileId, newName) {
+  const clean = (newName || "").trim().slice(0, 40);
+  if (!clean) return;
+  updateAppState((prev) => ({
+    ...prev,
+    profiles: prev.profiles.map((p) =>
+      p.id === profileId ? { ...p, name: clean } : p
+    ),
+  }));
+}
+
+export function deleteProfile(profileId) {
+  updateAppState((prev) => {
+    if (prev.profiles.length <= 1) return prev;
+    const remaining = prev.profiles.filter((p) => p.id !== profileId);
+    const nextActiveId =
+      prev.activeProfileId === profileId ? remaining[0].id : prev.activeProfileId;
+    return {
+      ...prev,
+      activeProfileId: nextActiveId,
+      profiles: remaining,
+    };
+  });
+}
+
 export function mergeImportedTransactions(existing, incoming) {
   const existingKeys = new Set((existing || []).map((t) => t.dedupKey));
   const added = [];
@@ -330,11 +474,11 @@ export function mergeImportedTransactions(existing, incoming) {
   };
 }
 
-export function exportBackupJSON(state) {
+export function exportBackupJSON(rootState) {
   const payload = {
-    version: 4,
+    version: 5,
     exportedAt: new Date().toISOString(),
-    ...state,
+    ...rootState,
   };
 
   const blob = new Blob([JSON.stringify(payload, null, 2)], {
@@ -347,6 +491,19 @@ export function exportBackupJSON(state) {
   link.download = `mycontrol-backup-${stamp}.json`;
   link.click();
   URL.revokeObjectURL(url);
+}
+
+export function parseBackupPayload(text) {
+  const parsed = JSON.parse(text);
+  if (!parsed || typeof parsed !== "object") {
+    throw new Error("Backup inválido.");
+  }
+
+  if (Array.isArray(parsed.profiles) && parsed.profiles.length > 0) {
+    return { kind: "multi", state: sanitizeState(parsed) };
+  }
+
+  return { kind: "single", profile: sanitizeProfile(parsed, 0) };
 }
 
 export function parseBackupJSON(text) {
