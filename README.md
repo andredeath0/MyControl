@@ -1,58 +1,29 @@
-Dashboard Financeiro Pessoal
+# MyControl — Controle Financeiro Pessoal
 
- Sobre o Projeto
+Painel de controle financeiro construído com **Next.js**, **React** e **Tailwind CSS**, projetado para funcionar **100% localmente no navegador** — combinando importação de extratos bancários (**OFX** e **CSV**), lançamento manual, orçamento mensal e um módulo opcional para gestão de recebimentos recorrentes (como aluguéis ou mensalidades).
 
-Este projeto nasceu da necessidade de resolver um problema pessoal: a dificuldade em gerir finanças, categorizar despesas e monitorizar recebimentos específicos (como aluguéis) de forma rápida e segura.
+## Principais Funcionalidades
 
-Em vez de depender de integrações complexas de Open Finance ou ceder dados a plataformas de terceiros, este dashboard processa extratos bancários (ficheiros .ofx) de forma 100% local e offline, garantindo total privacidade e velocidade.
+- **100% Local e Privado no Navegador:** Nomes, extratos e lançamentos nunca saem do dispositivo. Tudo fica salvo localmente (`localStorage`), com exportação/restauração de **Backup JSON**, exportação para **CSV** e modo **Dados de Exemplo (Fictícios)** para testes imediatos.
+- **Importação OFX e CSV + Guia de Bancos:**
+  - Suporte a múltiplos arquivos `.ofx` e `.csv` (arraste e solte ou botão) com detecção automática de encoding (`UTF-8` e `Windows-1252`) e deduplicação automática.
+  - Importador de **CSV** com detecção de separador (`;` ou `,`), mapeamento de colunas, suporte a colunas separadas de Crédito/Débito e inversão de sinal para faturas de cartão.
+  - Guia visual rápido explicando como baixar extratos nos principais bancos brasileiros.
+- **Lançamento Manual Completo:** Crie, edite e exclua receitas e despesas (ideal para gastos em dinheiro ou transações fora do extrato), com selos claros de origem (`OFX`, `CSV` e `Manual`).
+- **Categorização Automática Inteligente:** Regras editáveis com correspondência por fronteira de palavra (evitando falsos positivos), categoria dedicada **Transferências / Pix**, controle de dívidas (*Empréstimos* e *Cartões de Crédito*) e criação rápida de regras direto na tabela do extrato.
+- **Planejamento Financeiro:**
+  - **Orçamento Mensal por Categoria:** defina tetos mensais de gastos com barras de progresso e alertas visuais ao atingir **80%** ou ultrapassar **100%**.
+  - **Contas a Pagar & Recorrentes:** cadastre despesas fixas com baixa automática pelo extrato, baixa manual ou botão **Pagar e lançar** em 1 clique.
+- **Visão Geral & Tema Claro/Escuro:** KPIs financeiros com comparativo percentual em relação ao mês anterior, taxa de economia, gráfico interativo de evolução mensal e alternância de tema Claro/Escuro.
+- **Módulo Opcional de Gestão Personalizável:** Ative quando precisar gerenciar recebimentos recorrentes (*Imóveis / Vila*, *Serviços / Mensalidades*, *Cursos / Academia* ou nomes totalmente editáveis), com seleção em lote de pagadores do extrato, acompanhamento mensal (*Pago / Parcial / Pendente*) e **Matriz Anual** (`Jan`–`Dez`).
 
-Funcionalidades
-
-Importação Offline: Leitura de ficheiros .ofx diretamente no navegador, sem envio de dados para servidores externos.
-
-Categorização Inteligente: Motor de regras customizado que classifica automaticamente as transações com base em palavras-chave (ex: separação entre "Salário" e "Aluguéis").
-
-Dashboard Interativo: Cartões de resumo financeiro atualizados em tempo real.
-
-Visualização de Gastos: Barras de progresso dinâmicas que mostram a distribuição percentual das despesas.
-
-Tecnologias Utilizadas
-
-Frontend: React.js / Next.js
-
-Estilização: Tailwind CSS
-
-Processamento de Dados: JavaScript (FileReader API & Expressões Regulares)
-
-Arquitetura e Fluxo de Dados
-
-O sistema foi desenhado para ser leve e reativo. Abaixo está o fluxo de processamento desde o upload do ficheiro até à renderização na interface:
-
-graph TD
-    A[Usuário] -->|Upload arquivo .ofx| B(Frontend: Dashboard)
-    B -->|FileReader API| C{Leitura Local na Memória}
-    C -->|Texto Bruto| D[Analisador OFX / Regex]
-    D -->|Extrai: Data, Valor, Descrição| E[Motor de Categorização]
-    E -->|Aplica Regras de Palavras-chave| F[(Estado da Aplicação - React State)]
-    F -->|Atualiza UI| G[Cartões de Saldo]
-    F -->|Atualiza UI| H[Tabela de Extrato]
-    F -->|Atualiza UI| I[Gráfico de Barras]
-
-
- Como Executar o Projeto localmente
+## Como Executar Localmente
 
 Pré-requisitos: Node.js instalado.
 
-Clone o repositório ou abra a pasta do projeto no seu terminal.
-
-Instale as dependências:
-
+```bash
 npm install
-
-
-Inicie o servidor de desenvolvimento:
-
 npm run dev
+```
 
-
-Acesse http://localhost:3000 no seu navegador.
+Acesse [http://localhost:3000](http://localhost:3000) no navegador.
