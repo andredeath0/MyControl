@@ -4,7 +4,8 @@ Painel de controle financeiro construído com **Next.js**, **React** e **Tailwin
 
 ## Principais Funcionalidades
 
-- **100% Local e Privado no Navegador:** Nomes, extratos e lançamentos nunca saem do dispositivo. Tudo fica salvo localmente (`localStorage`), com exportação/restauração de **Backup JSON**, exportação para **CSV** e modo **Dados de Exemplo (Fictícios)** para testes imediatos.
+- **100% Local e Privado no Navegador (IndexedDB + PWA Offline):** Nomes, extratos e lançamentos nunca saem do dispositivo. Tudo é persistido em **IndexedDB** (sem o limite de 5 MB do `localStorage`, com migração automática) e funciona **100% offline** como PWA instalável no celular ou computador, com exportação/restauração de **Backup JSON**, exportação para **CSV** e modo **Dados de Exemplo (Fictícios)** para testes imediatos.
+- **Múltiplos Perfis Isolados:** Crie e alterne perfis independentes (ex.: finanças pessoais e gestão da família) sem misturar extratos ou cadastros.
 - **Importação OFX e CSV + Guia de Bancos:**
   - Suporte a múltiplos arquivos `.ofx` e `.csv` (arraste e solte ou botão) com detecção automática de encoding (`UTF-8` e `Windows-1252`) e deduplicação automática.
   - Importador de **CSV** com detecção de separador (`;` ou `,`), mapeamento de colunas, suporte a colunas separadas de Crédito/Débito e inversão de sinal para faturas de cartão.
@@ -27,3 +28,20 @@ npm run dev
 ```
 
 Acesse [http://localhost:3000](http://localhost:3000) no navegador.
+
+## Testes Automatizados & Preview Estático
+
+```bash
+npm run test:unit   # Testes unitários Node (OFX, CSV, categorização, planejamento e IndexedDB)
+npm run build       # Gera a exportação estática em ./out
+npm run preview     # Sobe um servidor local estático em http://127.0.0.1:3100
+npm run test:e2e    # Roda os testes E2E no Chrome (incluindo modo Offline PWA)
+npm run test:all    # Executa test:unit + build + test:e2e em sequência
+```
+
+## Publicação Gratuita (Cloudflare Pages)
+
+O projeto está configurado com `output: "export"` no Next.js:
+
+- **Build command:** `npm run build`
+- **Build output directory:** `out`

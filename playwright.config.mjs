@@ -26,7 +26,7 @@ export default defineConfig({
     trace: "retain-on-failure",
   },
   webServer: {
-    command: "node ./node_modules/next/dist/bin/next start -H 127.0.0.1 -p 3100",
+    command: "node ./scripts/serve-out.mjs",
     url: "http://127.0.0.1:3100",
     reuseExistingServer: !process.env.CI,
     timeout: 60_000,

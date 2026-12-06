@@ -15,7 +15,17 @@ function attachRuntimeErrorCollector(page) {
 
 async function openCleanDashboard(page) {
   await page.goto("/");
-  await page.evaluate(() => window.localStorage.clear());
+  await page.evaluate(async () => {
+    window.localStorage.clear();
+    if (window.indexedDB) {
+      await new Promise((resolve) => {
+        const req = window.indexedDB.deleteDatabase("mycontrol_db");
+        req.onsuccess = resolve;
+        req.onerror = resolve;
+        req.onblocked = resolve;
+      });
+    }
+  });
   await page.reload();
   await expect(
     page.getByRole("heading", { name: "Bem-vindo ao MyControl" })
@@ -259,6 +269,101 @@ test.describe("MyControl E2E", () => {
     await expect(
       page.getByText("Academia Teste E2E", { exact: true })
     ).toBeVisible();
+
+    expect(errors).toEqual([]);
+  });
+
+  test("6. PWA: Web Manifest, ícones PNG, persistência IndexedDB e recarga real Offline", async ({
+    page,
+    context,
+    request,
+  }) => {
+    const errors = attachRuntimeErrorCollector(page);
+
+    const manifestRes = await request.get("/manifest.webmanifest");
+    expect(manifestRes.status()).toBe(200);
+    const manifestJson = await manifestRes.json();
+    expect(manifestJson.short_name).toBe("MyControl");
+
+    const icon192 = await request.get("/icons/icon-192.png");
+    expect(icon192.status()).toBe(200);
+    expect(icon192.headers()["content-type"]).toContain("image/png");
+
+    const icon512 = await request.get("/icons/icon-512.png");
+    expect(icon512.status()).toBe(200);
+    expect(icon512.headers()["content-type"]).toContain("image/png");
+
+    await openCleanDashboard(page);
+
+    // Garante Service Worker ativo antes de recarregar
+    const swActive = await page.evaluate(async () => {
+      if (!("serviceWorker" in navigator)) return false;
+      const reg = await navigator.serviceWorker.ready;
+      return Boolean(reg.active);
+    });
+    expect(swActive).toBe(true);
+
+    await loadDemoFromWelcome(page);
+
+    await expect(page.getByText("100% Local · IndexedDB")).toBeVisible();
+
+    // Confirma gravação real no banco IndexedDB antes de limpar o localStorage
+    await expect
+      .poll(() =>
+        page.evaluate(async () => {
+          return await new Promise((resolve) => {
+            const req = window.indexedDB.open("mycontrol_db", 1);
+            req.onerror = () => resolve(0);
+            req.onsuccess = () => {
+              const db = req.result;
+              if (!db.objectStoreNames.contains("app_state")) {
+                db.close();
+                resolve(0);
+                return;
+              }
+              const tx = db.transaction("app_state", "readonly");
+              const getReq = tx.objectStore("app_state").get("root");
+              getReq.onsuccess = () => {
+                const count =
+                  getReq.result?.profiles?.[0]?.transactions?.length || 0;
+                db.close();
+                resolve(count);
+              };
+              getReq.onerror = () => {
+                db.close();
+                resolve(0);
+              };
+            };
+          });
+        })
+      )
+      .toBeGreaterThan(0);
+
+    // Limpa apenas o localStorage: recarga online preenche o cache do SW e recupera dados do IndexedDB
+    await page.evaluate(() => window.localStorage.clear());
+    await page.reload();
+
+    await expect(page.getByText("Saldo do Período")).toBeVisible();
+    await expect(page.getByText("100% Local · IndexedDB")).toBeVisible();
+
+    // Garante controlador SW ativo e simula modo 100% offline
+    await page.evaluate(async () => {
+      if (navigator.serviceWorker.controller) return;
+      await new Promise((resolve) => {
+        navigator.serviceWorker.addEventListener("controllerchange", resolve, {
+          once: true,
+        });
+      });
+    });
+
+    await context.setOffline(true);
+    try {
+      await page.reload();
+      await expect(page.getByText("Saldo do Período")).toBeVisible();
+      await expect(page.getByText("Offline", { exact: true })).toBeVisible();
+    } finally {
+      await context.setOffline(false);
+    }
 
     expect(errors).toEqual([]);
   });

@@ -12,11 +12,17 @@ import {
 import {
   createAndSwitchProfile,
   deleteProfile,
+  flushIndexedDbWritesForTests,
   getActiveProfile,
   getInitialState,
+  getStorageBackendStatus,
+  hydrateStorageFromIndexedDB,
+  loadAppState,
   mergeImportedTransactions,
   parseBackupPayload,
   renameProfile,
+  resetStorageRuntimeForTests,
+  saveAppState,
   switchProfile,
   updateActiveProfile,
   updateAppState,
@@ -360,5 +366,151 @@ describe("Multi-Profile v5 Isolation & Backups", () => {
     );
     assert.equal(multiBackup.kind, "multi");
     assert.equal(multiBackup.state.version, 5);
+  });
+});
+
+function createMockIndexedDB() {
+  const stores = new Map();
+  const objectStoreNames = {
+    contains(name) {
+      return stores.has(name);
+    },
+  };
+
+  return {
+    open() {
+      const req = {
+        onupgradeneeded: null,
+        onsuccess: null,
+        onerror: null,
+        onblocked: null,
+        result: null,
+      };
+      queueMicrotask(() => {
+        const db = {
+          objectStoreNames,
+          onversionchange: null,
+          createObjectStore(name) {
+            if (!stores.has(name)) stores.set(name, new Map());
+          },
+          transaction(storeName) {
+            if (!stores.has(storeName)) stores.set(storeName, new Map());
+            const map = stores.get(storeName);
+            const tx = {
+              oncomplete: null,
+              onerror: null,
+              onabort: null,
+              objectStore() {
+                return {
+                  get(key) {
+                    const getReq = { result: undefined, onsuccess: null, onerror: null };
+                    queueMicrotask(() => {
+                      getReq.result = map.has(key) ? map.get(key) : undefined;
+                      getReq.onsuccess?.();
+                    });
+                    return getReq;
+                  },
+                  put(val, key) {
+                    map.set(key, structuredClone(val));
+                    queueMicrotask(() => tx.oncomplete?.());
+                  },
+                  delete(key) {
+                    map.delete(key);
+                    queueMicrotask(() => tx.oncomplete?.());
+                  },
+                };
+              },
+            };
+            return tx;
+          },
+          close() {},
+        };
+        req.result = db;
+        req.onupgradeneeded?.();
+        req.onsuccess?.();
+      });
+      return req;
+    },
+    _dumpStore(storeName = "app_state") {
+      return stores.get(storeName);
+    },
+  };
+}
+
+describe("IndexedDB Persistence & Graceful localStorage Quota Fallback", () => {
+  const originalWindow = globalThis.window;
+
+  afterEach(() => {
+    resetStorageRuntimeForTests();
+    if (originalWindow === undefined) {
+      delete globalThis.window;
+    } else {
+      globalThis.window = originalWindow;
+    }
+  });
+
+  it("migrates localStorage data into IndexedDB and recovers full state on reload even when localStorage only has quota marker", async () => {
+    const rawMap = new Map();
+    let throwQuotaOnLargeWrite = false;
+    const mockIdb = createMockIndexedDB();
+
+    globalThis.window = {
+      localStorage: {
+        getItem: (k) => (rawMap.has(k) ? rawMap.get(k) : null),
+        setItem: (k, v) => {
+          if (throwQuotaOnLargeWrite && String(v).length > 200) {
+            const err = new Error("QuotaExceededError");
+            err.name = "QuotaExceededError";
+            throw err;
+          }
+          rawMap.set(k, String(v));
+        },
+        removeItem: (k) => rawMap.delete(k),
+        clear: () => rawMap.clear(),
+      },
+      indexedDB: mockIdb,
+      matchMedia: () => ({ matches: false }),
+    };
+
+    resetStorageRuntimeForTests();
+    const initial = getInitialState();
+    initial.theme = "dark";
+    initial.profiles[0].transactions = [
+      {
+        id: "tx-big-1",
+        dedupKey: "k-big-1",
+        date: "2026-11-15",
+        monthKey: "2026-11",
+        descricao: "Lançamento grande para testar IndexedDB",
+        valor: -450,
+      },
+    ];
+
+    throwQuotaOnLargeWrite = true;
+    const mirrorOk = saveAppState(initial);
+    assert.equal(mirrorOk, false);
+
+    const marker = JSON.parse(rawMap.get("meu_dashboard_v2_state"));
+    assert.equal(marker._storedInIndexedDB, true);
+    assert.equal(marker.theme, "dark");
+
+    // Simulate reload where synchronous loadAppState only sees the small theme marker
+    const preHydrate = loadAppState();
+    assert.equal(preHydrate.theme, "dark");
+    assert.equal(preHydrate.profiles[0].transactions.length, 0);
+
+    // Ensure queued IDB write finishes before simulating a fresh page reload
+    await flushIndexedDbWritesForTests();
+
+    // Wait for queued IDB write and hydrate from IndexedDB
+    resetStorageRuntimeForTests();
+    const hydration = await hydrateStorageFromIndexedDB();
+    assert.equal(hydration.backend, "indexeddb");
+    assert.equal(hydration.hydrated, true);
+    assert.equal(getStorageBackendStatus(), "indexeddb");
+    assert.equal(
+      mockIdb._dumpStore("app_state").get("root").profiles[0].transactions[0].id,
+      "tx-big-1"
+    );
   });
 });

@@ -5,6 +5,11 @@ import {
   DEFAULT_TRACKING_CONFIG,
   LEGACY_VILA_TRACKING_CONFIG,
 } from "./defaults.js";
+import {
+  idbReadState,
+  idbWriteState,
+  isIndexedDBSupported,
+} from "./indexedDb.js";
 
 const STORAGE_KEY = "meu_dashboard_v2_state";
 
@@ -291,7 +296,49 @@ export function getInitialState() {
 
 const SERVER_SNAPSHOT = getInitialState();
 let cachedClientState = null;
+let stateMutationEpoch = 0;
+let storageBackend = "localstorage";
+let idbWriteQueue = Promise.resolve(false);
 const listeners = new Set();
+
+function writeLocalMirror(state) {
+  if (typeof window === "undefined") return false;
+  try {
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    return true;
+  } catch {
+    try {
+      window.localStorage.setItem(
+        STORAGE_KEY,
+        JSON.stringify({
+          version: 5,
+          theme: state?.theme === "dark" ? "dark" : "light",
+          _storedInIndexedDB: true,
+        })
+      );
+    } catch {
+      // localStorage indisponível
+    }
+    return false;
+  }
+}
+
+function enqueueIndexedDbWrite(state) {
+  if (!isIndexedDBSupported()) {
+    return Promise.resolve(false);
+  }
+  const snapshot = state;
+  idbWriteQueue = idbWriteQueue
+    .catch(() => false)
+    .then(async () => {
+      const ok = await idbWriteState(snapshot);
+      if (ok) {
+        storageBackend = "indexeddb";
+      }
+      return ok;
+    });
+  return idbWriteQueue;
+}
 
 export function sanitizeState(parsed) {
   const base = getInitialState();
@@ -349,6 +396,12 @@ export function loadAppState() {
     }
 
     const parsed = JSON.parse(raw);
+    if (parsed && parsed._storedInIndexedDB === true) {
+      return {
+        ...getInitialState(),
+        theme: parsed.theme === "dark" ? "dark" : "light",
+      };
+    }
     return sanitizeState(parsed);
   } catch {
     return getInitialState();
@@ -357,12 +410,8 @@ export function loadAppState() {
 
 export function saveAppState(state) {
   if (typeof window === "undefined") return false;
-  try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-    return true;
-  } catch {
-    return false;
-  }
+  enqueueIndexedDbWrite(state);
+  return writeLocalMirror(state);
 }
 
 export function getClientSnapshot() {
@@ -385,9 +434,57 @@ export function subscribeAppState(listener) {
 export function updateAppState(updater) {
   const prev = getClientSnapshot();
   const next = typeof updater === "function" ? updater(prev) : updater;
+  stateMutationEpoch += 1;
   cachedClientState = next;
   saveAppState(next);
   listeners.forEach((listener) => listener());
+}
+
+export function getStorageBackendStatus() {
+  return storageBackend;
+}
+
+export function flushIndexedDbWritesForTests() {
+  return idbWriteQueue;
+}
+
+export function resetStorageRuntimeForTests() {
+  cachedClientState = null;
+  stateMutationEpoch = 0;
+  storageBackend = "localstorage";
+  idbWriteQueue = Promise.resolve(false);
+}
+
+export async function hydrateStorageFromIndexedDB() {
+  if (!isIndexedDBSupported()) {
+    return { backend: "localstorage", hydrated: false, migrated: false };
+  }
+
+  const startEpoch = stateMutationEpoch;
+  await idbWriteQueue.catch(() => false);
+  const current = getClientSnapshot();
+  const idbData = await idbReadState();
+
+  if (stateMutationEpoch !== startEpoch) {
+    await enqueueIndexedDbWrite(cachedClientState || current);
+    return { backend: storageBackend, hydrated: false, migrated: false };
+  }
+
+  if (idbData && typeof idbData === "object") {
+    const sanitized = sanitizeState(idbData);
+    cachedClientState = sanitized;
+    storageBackend = "indexeddb";
+    writeLocalMirror(sanitized);
+    listeners.forEach((listener) => listener());
+    return { backend: "indexeddb", hydrated: true, migrated: false };
+  }
+
+  const ok = await enqueueIndexedDbWrite(current);
+  return {
+    backend: ok ? "indexeddb" : storageBackend,
+    hydrated: false,
+    migrated: ok,
+  };
 }
 
 export function updateActiveProfile(updater) {

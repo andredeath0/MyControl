@@ -13,12 +13,14 @@ import {
   Plus,
   Settings,
   ShieldCheck,
+  Smartphone,
   Sun,
   Target,
   Upload,
   UserPlus,
   Users,
   Wallet,
+  WifiOff,
   X,
 } from "lucide-react";
 import {
@@ -33,6 +35,7 @@ import {
   DEFAULT_TRACKING_CONFIG,
   isRentalsCategory,
 } from "@/lib/defaults";
+import { estimateStorageUsage } from "@/lib/indexedDb";
 import {
   extractCounterpartyName,
   getCanonicalPersonKey,
@@ -46,6 +49,8 @@ import {
   exportBackupJSON,
   getClientSnapshot,
   getServerSnapshot,
+  getStorageBackendStatus,
+  hydrateStorageFromIndexedDB,
   mergeImportedTransactions,
   parseBackupPayload,
   renameProfile,
@@ -64,6 +69,7 @@ import ProfileManagerModal from "./ProfileManagerModal";
 import SettingsTab from "./SettingsTab";
 import TenantPickerModal from "./TenantPickerModal";
 import TransactionsTab from "./TransactionsTab";
+import { usePwa } from "./usePwa";
 import VilaTab from "./VilaTab";
 
 const LABEL_SETTINGS_KEYS = [
@@ -126,6 +132,13 @@ export default function DashboardApp() {
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [toast, setToast] = useState(null);
+  const [storageStatus, setStorageStatus] = useState({
+    backend: "localstorage",
+    usageBytes: null,
+    quotaBytes: null,
+  });
+
+  const { canInstall, triggerInstall, isOffline } = usePwa();
 
   const effectiveActiveTab =
     !rentalsEnabled && activeTab === "vila" ? "overview" : activeTab;
@@ -155,6 +168,24 @@ export default function DashboardApp() {
       rootState.theme === "dark"
     );
   }, [rootState.theme]);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      const res = await hydrateStorageFromIndexedDB();
+      const est = await estimateStorageUsage();
+      if (!cancelled) {
+        setStorageStatus({
+          backend: res?.backend || getStorageBackendStatus(),
+          usageBytes: est?.usageBytes ?? null,
+          quotaBytes: est?.quotaBytes ?? null,
+        });
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const showToast = (message, type = "success") => {
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
@@ -1082,9 +1113,22 @@ export default function DashboardApp() {
 
           <div className="space-y-3">
             <div className="rounded-xl border border-emerald-200/70 bg-emerald-50/70 p-3 text-[11px] text-emerald-800 dark:border-emerald-900/50 dark:bg-emerald-950/30 dark:text-emerald-300">
-              <div className="flex items-center gap-1.5 font-semibold">
-                <ShieldCheck className="h-3.5 w-3.5" />
-                100% Local no Navegador
+              <div className="flex items-center justify-between gap-1.5 font-semibold">
+                <span className="flex items-center gap-1.5">
+                  <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+                  {storageStatus.backend === "indexeddb"
+                    ? "100% Local · IndexedDB"
+                    : "100% Local no Navegador"}
+                </span>
+                {isOffline && (
+                  <span
+                    title="Modo Offline ativo via cache PWA"
+                    className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800 dark:bg-amber-950/70 dark:text-amber-300"
+                  >
+                    <WifiOff className="h-2.5 w-2.5" />
+                    Offline
+                  </span>
+                )}
               </div>
               <p className="mt-1 opacity-80">
                 {rentalsEnabled
@@ -1092,6 +1136,22 @@ export default function DashboardApp() {
                   : "Seus extratos e finanças nunca saem deste dispositivo."}
               </p>
             </div>
+
+            {canInstall && (
+              <button
+                type="button"
+                onClick={async () => {
+                  const accepted = await triggerInstall();
+                  if (accepted) {
+                    showToast("MyControl instalado no dispositivo.");
+                  }
+                }}
+                className="flex w-full items-center justify-center gap-2 rounded-xl bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-blue-700"
+              >
+                <Smartphone className="h-3.5 w-3.5" />
+                Instalar App Offline
+              </button>
+            )}
 
             <button
               type="button"
@@ -1542,6 +1602,7 @@ export default function DashboardApp() {
                     settings={settings}
                     profileName={state.name}
                     profilesCount={profiles.length}
+                    storageStatus={storageStatus}
                     onOpenProfileManager={() => setIsProfileModalOpen(true)}
                     onOpenImportHelp={() => setIsImportHelpOpen(true)}
                     onToggleRentalsModule={(enabled) =>

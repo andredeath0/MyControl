@@ -6,6 +6,7 @@ import {
   Database,
   Download,
   FileCode2,
+  HardDrive,
   HelpCircle,
   Plus,
   RotateCcw,
@@ -22,12 +23,21 @@ import { DEFAULT_TRACKING_CONFIG } from "@/lib/defaults";
 import ManagementCustomizer from "./ManagementCustomizer";
 import { COLOR_PALETTE } from "./uiHelpers";
 
+function formatStorageBytes(bytes) {
+  const num = Number(bytes);
+  if (!Number.isFinite(num) || num <= 0) return null;
+  if (num < 1024) return `${num} B`;
+  if (num < 1024 * 1024) return `${(num / 1024).toFixed(1).replace(".", ",")} KB`;
+  return `${(num / (1024 * 1024)).toFixed(2).replace(".", ",")} MB`;
+}
+
 export default function SettingsTab({
   rules,
   imports,
   settings,
   profileName = "Perfil Principal",
   profilesCount = 1,
+  storageStatus = null,
   onOpenProfileManager,
   onOpenImportHelp,
   onToggleRentalsModule,
@@ -232,7 +242,21 @@ export default function SettingsTab({
           )}
         </div>
 
-        <div className="mt-5 flex flex-wrap gap-2.5">
+        <div className="mt-4 flex flex-wrap items-center gap-2 text-[11px]">
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50/80 px-2.5 py-1 font-semibold text-emerald-700 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-300">
+            <HardDrive className="h-3.5 w-3.5" />
+            {storageStatus?.backend === "indexeddb"
+              ? "IndexedDB ativo (sem limite de 5 MB)"
+              : "Armazenamento local ativo"}
+          </span>
+          {formatStorageBytes(storageStatus?.usageBytes) && (
+            <span className="rounded-full bg-slate-100 px-2.5 py-1 font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+              Uso estimado neste domínio: {formatStorageBytes(storageStatus.usageBytes)}
+            </span>
+          )}
+        </div>
+
+        <div className="mt-4 flex flex-wrap gap-2.5">
           <button
             type="button"
             onClick={onExportBackup}

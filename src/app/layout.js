@@ -15,7 +15,33 @@ const geistMono = Geist_Mono({
 export const metadata = {
   title: "MyControl — Controle Financeiro Pessoal",
   description:
-    "Painel de controle financeiro 100% offline no navegador com leitura de extratos OFX, categorização automática e módulo opcional de gestão de imóveis e aluguéis.",
+    "Painel de controle financeiro 100% offline no navegador com leitura de extratos OFX e CSV, categorização automática e módulo opcional personalizável.",
+  manifest: "/manifest.webmanifest",
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: "default",
+    title: "MyControl",
+  },
+  icons: {
+    icon: [
+      { url: "/icons/icon-192.png", sizes: "192x192", type: "image/png" },
+      { url: "/icons/icon-512.png", sizes: "512x512", type: "image/png" },
+    ],
+    apple: [
+      {
+        url: "/icons/apple-touch-icon.png",
+        sizes: "180x180",
+        type: "image/png",
+      },
+    ],
+  },
+};
+
+export const viewport = {
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#f8fafc" },
+    { media: "(prefers-color-scheme: dark)", color: "#090d16" },
+  ],
 };
 
 const themeInitScript = `
