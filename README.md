@@ -39,9 +39,13 @@ npm run test:e2e    # Roda os testes E2E no Chrome (incluindo modo Offline PWA)
 npm run test:all    # Executa test:unit + build + test:e2e em sequência
 ```
 
-## Publicação Gratuita (Cloudflare Pages)
+## Publicação Gratuita (Cloudflare Workers & Pages)
 
-O projeto está configurado com `output: "export"` no Next.js:
+O projeto está configurado com `output: "export"` no Next.js e com `wrangler.jsonc` apontando para `./out` (**Static Assets**):
 
-- **Build command:** `npm run build`
-- **Build output directory:** `out`
+- **Workers & Pages (fluxo unificado com GitHub):**
+  - **Build command:** `npm run build`
+  - **Deploy command:** `npx wrangler deploy`
+- **Pages clássico (caso use a aba Pages):**
+  - **Build command:** `npm run build`
+  - **Build output directory:** `out`
